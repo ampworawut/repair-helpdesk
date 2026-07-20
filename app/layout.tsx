@@ -38,11 +38,15 @@ export default function RootLayout({
           <AppLayout>{children}</AppLayout>
           <Toaster position="top-right" richColors />
         </ThemeProvider>
-        <script dangerouslySetInnerHTML={{ __html: `
-          if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('/sw.js');
-          }
-        `}} />
+        {process.env.NODE_ENV === 'production' && (
+          <script dangerouslySetInnerHTML={{ __html: `
+            if ('serviceWorker' in navigator) {
+              window.addEventListener('load', function () {
+                navigator.serviceWorker.register('/sw.js').catch(function () {});
+              });
+            }
+          `}} />
+        )}
       </body>
     </html>
   )

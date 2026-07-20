@@ -25,6 +25,9 @@ yarn-error.log*
 # local env files
 .env*.local
 
+# local scripts that should never be committed (may carry secrets)
+/deploy_schema*.js
+
 # vercel
 .vercel
 

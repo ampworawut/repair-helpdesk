@@ -1,71 +1,19 @@
 /**
- * SLA Calculation — ใช้เวลาทำการ จ-ศ (configurable via admin panel)
- * Falls back to defaults if DB config not available.
+ * SLA — client-side display helpers.
+ *
+ * Deadline *computation* has moved to the database (migrations 024 + 025):
+ *   - calc_response_deadline(ts) and calc_onsite_deadline(ts) are PL/pgSQL
+ *     functions that read sla_config + holidays and operate in Asia/Bangkok.
+ *   - A BEFORE INSERT trigger populates sla_response_dl on case creation.
+ *   - The state-machine trigger populates sla_onsite_dl on transition into
+ *     'responded'.
+ *
+ * This module now only contains helpers that READ the already-computed
+ * deadline columns for display in the UI. Everything that previously WRITES
+ * a deadline has been removed because it was dead code — no caller ever set
+ * sla_response_dl / sla_onsite_dl, which is why the entire SLA subsystem
+ * silently did nothing (audit finding #6).
  */
-
-// Default values (used when DB config is unavailable)
-let WORK_START_HOUR = 8;
-let WORK_START_MIN = 30;
-let WORK_END_HOUR = 17;
-let WORK_END_MIN = 30;
-let WORK_HOURS_PER_DAY = 9; // 8:30 → 17:30 = 9 hours
-let RESPONSE_HOURS = 4;
-let ONSITE_HOURS = 18;
-
-let configLoaded = false;
-let holidayDates: Set<string> = new Set();
-
-export interface SLAConfig {
-  response_hours: number;
-  onsite_hours: number;
-  work_start_hour: number;
-  work_start_min: number;
-  work_end_hour: number;
-  work_end_min: number;
-}
-
-/**
- * Load SLA config and holidays from database. Call once on app init.
- */
-export async function loadSLAConfig(): Promise<void> {
-  try {
-    const { createClient } = await import('@/lib/supabase-server');
-    const supabase = createClient();
-    const [configRes, holidaysRes] = await Promise.all([
-      supabase.from('sla_config').select('*').single(),
-      supabase.from('holidays').select('date'),
-    ]);
-    if (configRes.data) {
-      RESPONSE_HOURS = Number(configRes.data.response_hours) || 4;
-      ONSITE_HOURS = Number(configRes.data.onsite_hours) || 18;
-      WORK_START_HOUR = Number(configRes.data.work_start_hour) || 8;
-      WORK_START_MIN = Number(configRes.data.work_start_min) || 30;
-      WORK_END_HOUR = Number(configRes.data.work_end_hour) || 17;
-      WORK_END_MIN = Number(configRes.data.work_end_min) || 30;
-      WORK_HOURS_PER_DAY = (WORK_END_HOUR * 60 + WORK_END_MIN - WORK_START_HOUR * 60 - WORK_START_MIN) / 60;
-    }
-    if (holidaysRes.data) {
-      holidayDates = new Set(holidaysRes.data.map((h: any) => h.date));
-    }
-    configLoaded = true;
-  } catch {
-    configLoaded = true;
-  }
-}
-
-/**
- * Get current SLA config (for display in admin)
- */
-export function getSLAConfig(): SLAConfig {
-  return {
-    response_hours: RESPONSE_HOURS,
-    onsite_hours: ONSITE_HOURS,
-    work_start_hour: WORK_START_HOUR,
-    work_start_min: WORK_START_MIN,
-    work_end_hour: WORK_END_HOUR,
-    work_end_min: WORK_END_MIN,
-  };
-}
 
 export type SLAStatus = 'ok' | 'warning' | 'breached';
 
@@ -75,94 +23,19 @@ export interface SLAInfo {
   remainingMs: number | null; // milliseconds until deadline (null if breached)
 }
 
-// ─── helpers ──────────────────────────────────────────
-
-function isWorkday(date: Date): boolean {
-  const day = date.getDay();
-  if (day === 0 || day === 6) return false; // weekend
-  // Check holidays
-  const dateStr = date.toISOString().slice(0, 10);
-  if (holidayDates.has(dateStr)) return false;
-  return true;
-}
-
-function workStart(date: Date): Date {
-  const d = new Date(date);
-  d.setHours(WORK_START_HOUR, WORK_START_MIN, 0, 0);
-  return d;
-}
-
-function workEnd(date: Date): Date {
-  const d = new Date(date);
-  d.setHours(WORK_END_HOUR, WORK_END_MIN, 0, 0);
-  return d;
-}
-
-function nextWorkday(date: Date): Date {
-  const d = new Date(date);
-  d.setDate(d.getDate() + 1);
-  while (!isWorkday(d)) {
-    d.setDate(d.getDate() + 1);
-  }
-  return workStart(d);
-}
-
 /**
- * Add N business hours to a timestamp.
- * Returns the deadline as a Date.
+ * No-op stub. SLA config + holidays are now read by the DB functions
+ * directly (migrations 024). This remains exported only because
+ * components/sla-init.tsx imports it; the component is kept as a placeholder
+ * so app/layout.tsx does not need to change. Safe to remove the component
+ * and this function in a follow-up.
  */
-function addBusinessHours(start: Date, hours: number): Date {
-  let remaining = hours;
-  let current = new Date(start);
-
-  // If before work hours on a workday, clamp to start
-  if (isWorkday(current) && current < workStart(current)) {
-    current = workStart(current);
-  }
-
-  // If after work hours or weekend, jump to next workday start
-  if (!isWorkday(current) || current >= workEnd(current)) {
-    current = nextWorkday(current);
-  }
-
-  while (remaining > 0) {
-    const dayEnd = workEnd(current);
-    const availableMs = dayEnd.getTime() - current.getTime();
-    const availableHours = availableMs / (1000 * 60 * 60);
-
-    if (availableHours >= remaining) {
-      // Fits in current day
-      current = new Date(current.getTime() + remaining * 60 * 60 * 1000);
-      remaining = 0;
-    } else {
-      // Consume rest of day, move to next workday
-      remaining -= availableHours;
-      current = nextWorkday(current);
-    }
-  }
-
-  return current;
-}
-
-// ─── public API ───────────────────────────────────────
-
-/**
- * Calculate response SLA deadline: 4 business hours from case creation
- */
-export function calcResponseDeadline(createdAt: string | Date): Date {
-  return addBusinessHours(new Date(createdAt), RESPONSE_HOURS);
+export async function loadSLAConfig(): Promise<void> {
+  return;
 }
 
 /**
- * Calculate onsite SLA deadline from response time.
- * Uses configurable onsite_hours from sla_config table.
- */
-export function calcOnsiteDeadline(respondedAt: string | Date): Date {
-  return addBusinessHours(new Date(respondedAt), ONSITE_HOURS);
-}
-
-/**
- * Evaluate SLA status for a given deadline.
+ * Evaluate SLA status for a given deadline (already computed and stored).
  */
 export function evaluateSLA(deadline: Date | string | null): SLAInfo {
   if (!deadline) {
@@ -224,19 +97,7 @@ export function formatMet(createdAt: string | Date, respondedAt: string | Date):
   return `✅ ตอบรับภายใน ${formatDuration(diff)}`;
 }
 
-// ─── v2.2: BUSINESS_HOURS getter ──────────────────
-
-export function getBusinessHours() {
-  return {
-    startHour: WORK_START_HOUR,
-    startMin: WORK_START_MIN,
-    endHour: WORK_END_HOUR,
-    endMin: WORK_END_MIN,
-    hoursPerDay: WORK_HOURS_PER_DAY,
-  };
-}
-
-// ─── v2.2: SLA pause/resume ──────────────────────────
+// ─── SLA pause/resume ────────────────────────────────
 
 interface SLACase {
   status?: string;
@@ -297,7 +158,7 @@ export function adjustDeadlineForPause(
   return new Date(new Date(deadline).getTime() + totalPausedMs);
 }
 
-// ─── v2.2: Escalation helpers ───────────────────────
+// ─── Escalation helpers ──────────────────────────────
 
 export interface EscalationInfo {
   label: string;

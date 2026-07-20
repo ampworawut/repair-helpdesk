@@ -21,6 +21,7 @@ import {
   PauseCircle, PlayCircle, ShieldAlert, MessageSquare, Pencil,
 } from 'lucide-react'
 import ConfirmModal from '@/components/ui/confirm-modal'
+import { toast } from 'sonner'
 import { compressImages } from '@/lib/compress'
 import { getS3PublicUrl } from '@/lib/s3'
 import MergeCaseButton from '@/components/cases/merge-case-button'
@@ -347,13 +348,16 @@ export default function CaseDetailPage() {
       }
     }
 
-    await supabase.from('repair_cases').update(updates).eq('id', c.id)
-    await supabase.from('case_activity_log').insert({
-      case_id: c.id, user_id: userId,
-      action: 'status_change',
-      old_value: c.status, new_value: newStatus,
-      metadata: { old_status: c.status, new_status: newStatus },
-    })
+    // The state-machine trigger (migration 021) auto-writes the status_change
+    // audit row, so we no longer insert it here. We still check for errors so
+    // an illegal transition surfaces cleanly instead of silently no-op'ing.
+    const { error: statusErr } = await supabase.from('repair_cases').update(updates).eq('id', c.id)
+    if (statusErr) {
+      console.error('[changeStatus] error:', statusErr.message)
+      toast.error(statusErr.message)
+      loadData()
+      return
+    }
 
     // Add status change comment
     const statusMessage: Record<string, string> = {
@@ -443,16 +447,21 @@ export default function CaseDetailPage() {
 
       const activityId = act?.id
 
-      // Upload files via server API (avoids CORS + credential exposure)
+      // Upload files via server API (avoids CORS + credential exposure).
+      // Server owns the S3 key: it generates it from caseId + a sanitized
+      // filename and returns it. We never trust a client-supplied path.
       for (const file of updateFiles) {
-        const filePath = `${c.id}/${Date.now()}_${file.name}`
+        let filePath: string | null = null
         try {
           const formData = new FormData()
           formData.append('file', file)
-          formData.append('key', filePath)
+          formData.append('caseId', c.id)
           const res = await fetch('/api/upload', { method: 'POST', body: formData })
           if (!res.ok) throw new Error(await res.text())
+          const data = await res.json()
+          filePath = data?.key ?? null
         } catch (uploadError) { console.error('Upload error:', uploadError); continue }
+        if (!filePath) continue
 
         await supabase.from('case_attachments').insert({
           case_id: c.id, file_path: filePath,
@@ -982,6 +991,17 @@ export default function CaseDetailPage() {
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* ── Admin/supervisor merge action ── */}
+          {c.status !== 'closed' && c.status !== 'cancelled' && (
+            <div className="flex justify-end">
+              <MergeCaseButton
+                caseId={c.id}
+                caseNo={c.case_no}
+                canMerge={role === 'admin' || role === 'supervisor'}
+              />
             </div>
           )}
         </div>

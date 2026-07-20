@@ -239,7 +239,7 @@ export default function BatchCasePage() {
           case_id: caseId,
           user_id: profile.id,
           action: 'create_case',
-          comment: 'สร้างเคส (แบบกลุ่ม)',
+          metadata: { content: 'สร้างเคส (แบบกลุ่ม)' },
         })
 
         // Update asset status

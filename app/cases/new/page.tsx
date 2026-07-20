@@ -128,19 +128,24 @@ export default function NewCasePage() {
       if (caseError) throw caseError
       const caseId = newCase.id
 
-      // 2. Upload files via server API (avoids CORS + credential exposure)
+      // 2. Upload files via server API (avoids CORS + credential exposure).
+      // Server owns the S3 key: it generates it from caseId + a sanitized
+      // filename and returns it. We never trust a client-supplied path.
       for (const file of files) {
-        const filePath = `${caseId}/${Date.now()}_${file.name}`
+        let filePath: string | null = null
         try {
           const formData = new FormData()
           formData.append('file', file)
-          formData.append('key', filePath)
+          formData.append('caseId', caseId)
           const res = await fetch('/api/upload', { method: 'POST', body: formData })
           if (!res.ok) throw new Error(await res.text())
+          const data = await res.json()
+          filePath = data?.key ?? null
         } catch (uploadError) {
           console.error('Upload error:', uploadError)
           continue
         }
+        if (!filePath) continue
 
         await supabase.from('case_attachments').insert({
           case_id: caseId,
@@ -156,7 +161,7 @@ export default function NewCasePage() {
         case_id: caseId,
         user_id: profile.id,
         action: 'create_case',
-        comment: 'สร้างเคส',
+        metadata: { content: 'สร้างเคส' },
       })
 
       // Notify LINE group (fire-and-forget)

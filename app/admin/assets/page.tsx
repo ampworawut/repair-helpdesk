@@ -62,6 +62,17 @@ export default function AdminAssetsPage() {
     const file = e.target.files?.[0]
     if (!file) return
 
+    // Reject oversized files before parsing to avoid OOM in the browser tab
+    // (xlsx reads the whole file into memory). 10 MB matches the /api/upload
+    // cap; a real asset spreadsheet is well under 1 MB.
+    const MAX_IMPORT_BYTES = 10 * 1024 * 1024
+    if (file.size > MAX_IMPORT_BYTES) {
+      setImportError(`ไฟล์ใหญ่เกินไป (${(file.size / 1024 / 1024).toFixed(1)} MB) — สูงสุด 10 MB`)
+      setModalState('done')
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      return
+    }
+
     setModalState('importing')
     setImportResult(null)
     setImportError(null)

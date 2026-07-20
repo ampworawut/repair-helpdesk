@@ -2,7 +2,7 @@
 // Tests all roles and core functions via Supabase client
 const { createClient } = require('@supabase/supabase-js');
 
-const URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://uyiiwcqplpdmiafvxahn.supabase.co';
+const URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'http://localhost:54321';
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 
 const USERS = [

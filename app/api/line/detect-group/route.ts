@@ -4,11 +4,21 @@ import { validateSignature } from '@/lib/line';
 
 export async function POST(request: NextRequest) {
   const body = await request.text();
-  const signature = request.headers.get('x-line-signature') || '';
+  const signature = request.headers.get('x-line-signature');
 
-  // Validate LINE signature
-  const secret = process.env.LINE_CHANNEL_SECRET || '';
-  if (secret && !validateSignature(body, secret, signature)) {
+  // Fail-closed: a missing signature header is never a valid request.
+  if (!signature) {
+    return NextResponse.json({ error: 'Missing signature' }, { status: 401 });
+  }
+
+  // Fail-closed: if the secret is not configured we refuse to process.
+  const secret = process.env.LINE_CHANNEL_SECRET;
+  if (!secret) {
+    console.error('[LINE detect] LINE_CHANNEL_SECRET is not set; refusing to process webhook');
+    return NextResponse.json({ error: 'Webhook not configured' }, { status: 500 });
+  }
+
+  if (!validateSignature(body, secret, signature)) {
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
   }
 

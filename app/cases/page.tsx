@@ -98,16 +98,38 @@ export default function CasesListPage() {
     if (!bulkStatus || selected.size === 0) return
     setBulking(true)
     const ids = [...selected]
-    const updates: any = { status: bulkStatus }
-    if (bulkStatus === 'closed') updates.closed_at = new Date().toISOString()
-    if (bulkStatus === 'cancelled') updates.closed_at = new Date().toISOString()
 
-    const { error } = await supabase.from('repair_cases').update(updates).in('id', ids)
-    if (error) toast.error(error.message)
-    else toast.success(`อัปเดต ${ids.length} รายการเป็น "${STATUS_LABELS[bulkStatus as CaseStatus]}"`)
-    setBulking(false)
-    setBulkStatus('')
-    loadCases()
+    try {
+      const res = await fetch('/api/cases/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, status: bulkStatus }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'ไม่สามารถอัปเดตได้')
+        return
+      }
+
+      const updated: number = data.updatedCount ?? 0
+      const skipped: { id: string; reason: string }[] = data.skipped ?? []
+      const label = STATUS_LABELS[bulkStatus as CaseStatus] || bulkStatus
+      if (skipped.length === 0) {
+        toast.success(`อัปเดต ${updated} รายการเป็น "${label}"`)
+      } else {
+        toast.message(
+          `อัปเดต ${updated} รายการ, ข้าม ${skipped.length} รายการ`,
+          { description: skipped.map(s => `• ${s.reason}`).join('\n') }
+        )
+      }
+    } catch (err) {
+      console.error('[bulk status] error:', err)
+      toast.error('ไม่สามารถติดต่อเซิร์ฟเวอร์ได้')
+    } finally {
+      setBulking(false)
+      setBulkStatus('')
+      loadCases()
+    }
   }
 
   async function applyBulkAssign() {
@@ -115,8 +137,22 @@ export default function CasesListPage() {
     setBulking(true)
     const ids = [...selected]
     const { error } = await supabase.from('repair_cases').update({ assigned_to: bulkAssign }).in('id', ids)
-    if (error) toast.error(error.message)
-    else toast.success(`มอบหมายช่าง ${ids.length} รายการ`)
+    if (error) {
+      toast.error(error.message)
+    } else {
+      // Audit: single-case assignment logs technician_assigned; bulk must too,
+      // otherwise these assignments are invisible in the activity trail.
+      await supabase.from('case_activity_log').insert(
+        ids.map(caseId => ({
+          case_id: caseId,
+          user_id: profile?.id ?? null,
+          action: 'technician_assigned',
+          new_value: bulkAssign,
+          metadata: { assigned_to: bulkAssign, bulk: true },
+        }))
+      )
+      toast.success(`มอบหมายช่าง ${ids.length} รายการ`)
+    }
     setBulking(false)
     setBulkAssign('')
     loadCases()
