@@ -1,6 +1,6 @@
 import { cva, cn, type VariantProps } from '@/lib/cva'
 import { Slot } from '@radix-ui/react-slot'
-import React from 'react'
+import * as React from 'react'
 
 const buttonVariants = cva(
   'inline-flex items-center justify-center gap-2 rounded-[10px] font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
@@ -21,21 +21,26 @@ const buttonVariants = cva(
   }
 )
 
+// `asChild` makes Button polymorphic: render as Slot when true (so the single
+// child element — typically a next/link <Link> — receives the merged props),
+// or a normal <button> otherwise. Using Radix's Slot type helpers keeps this
+// type-safe under strict mode without resorting to `as never` casts.
 export interface ButtonProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement>,
+  extends React.ComponentPropsWithoutRef<'button'>,
     VariantProps<typeof buttonVariants> {
   loading?: boolean
-  /** When true, Button renders its single child instead of a <button>, merging classes. Use for <Button asChild><Link/></Button>. */
   asChild?: boolean
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, loading, disabled, asChild, children, ...props }, ref) => {
+  ({ className, variant, size, loading, disabled, asChild = false, children, ...props }, ref) => {
     const Comp = asChild ? Slot : 'button'
     return (
       <Comp
-        ref={ref as never}
+        ref={ref}
         className={cn(buttonVariants({ variant, size }), className)}
+        // Slot ignores disabled, but it's a no-op on non-button elements; we
+        // still pass it for the default <button> case.
         disabled={disabled || loading}
         {...props}
       >
@@ -51,3 +56,5 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   }
 )
 Button.displayName = 'Button'
+
+export { buttonVariants }
