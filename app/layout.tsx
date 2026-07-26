@@ -7,6 +7,12 @@ import { ThemeProvider } from '@/contexts/theme-context'
 import { SLAInit } from '@/components/sla-init'
 import { KeyboardShortcuts } from '@/components/keyboard-shortcuts'
 
+// This app is fully dynamic — every page reads auth/session from cookies via
+// Supabase. Opt out of static prerendering at the root so `next build` doesn't
+// try to evaluate pages at build time (which fails when Supabase env vars
+// aren't present in the build environment).
+export const dynamic = 'force-dynamic'
+
 const notoSansThai = Noto_Sans_Thai({
   subsets: ['thai', 'latin'],
   weight: ['400', '500', '600', '700'],
