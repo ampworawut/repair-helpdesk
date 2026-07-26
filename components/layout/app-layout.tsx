@@ -2,46 +2,27 @@
 
 import { useState, useEffect } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { createClient } from '@/lib/supabase'
 import { UserProfile, UserRole, ROLE_LABELS } from '@/types'
 import { NAV_ITEMS } from '@/lib/permissions'
-import { cn, getInitials } from '@/lib/utils'
+import { cn } from '@/lib/cva'
 import { ProfileProvider, useProfile } from '@/contexts/profile-context'
-import {
-  LayoutDashboard,
-  ClipboardList,
-  PlusCircle,
-  Settings,
-  Users,
-  Building2,
-  Monitor,
-  MapPin,
-  BarChart3,
-  Bell,
-  Menu,
-  X,
-  LogOut,
-  ChevronDown,
-  ChevronRight,
-  Layers,
-  FileText,
-  UserRound,
-  Network,
-  Clock,
-  Calendar,
-  Download,
-  Sun,
-  Moon,
-  Mail,
-} from 'lucide-react'
-import Link from 'next/link'
 import { useTheme } from '@/contexts/theme-context'
+import { Avatar } from '@/components/ui/avatar'
+import { IconButton } from '@/components/ui/icon-button'
 import Breadcrumbs from './breadcrumbs'
+import {
+  LayoutDashboard, ClipboardList, PlusCircle, Settings, Users, Building2,
+  Monitor, MapPin, BarChart3, Menu, X, LogOut, ChevronDown, ChevronRight,
+  Layers, FileText, Network, Clock, Calendar, Download, Sun, Moon, Mail,
+  Bell, UserRound,
+} from 'lucide-react'
 
 const ICON_MAP: Record<string, React.ElementType> = {
-  LayoutDashboard, ClipboardList, PlusCircle, Settings,
-  Users, Building2, Monitor, MapPin, BarChart3,
-  Layers, FileText, Network, Clock, Calendar, Download, Mail,
+  LayoutDashboard, ClipboardList, PlusCircle, Settings, Users, Building2,
+  Monitor, MapPin, BarChart3, Layers, FileText, Network, Clock, Calendar,
+  Download, Mail,
 }
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
@@ -56,20 +37,15 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (!session) return router.push('/login')
       supabase.from('user_profiles').select('*').eq('id', session.user.id).single()
-        .then(({ data }) => {
-          if (data) setProfile(data as UserProfile)
-        })
+        .then(({ data }) => { if (data) setProfile(data as UserProfile) })
     })
   }, [isAuthPage])
 
-  if (isAuthPage) {
-    return <>{children}</>
-  }
-
+  if (isAuthPage) return <>{children}</>
   if (!profile) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="animate-spin h-8 w-8 border-4 border-blue-600 border-t-transparent rounded-full" />
+      <div className="flex min-h-screen items-center justify-center">
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
       </div>
     )
   }
@@ -93,7 +69,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
   const role = profile.role as UserRole | null
   const visibleNav = NAV_ITEMS.filter(item => role && item.roles.includes(role))
 
-  // Realtime notifications
+  // Realtime notification count
   useEffect(() => {
     const channel = supabase
       .channel('notifications')
@@ -102,15 +78,11 @@ function AppShell({ children }: { children: React.ReactNode }) {
         schema: 'public',
         table: 'notifications',
         filter: `user_id=eq.${profile.id}`,
-      }, () => {
-        setNotifCount(c => c + 1)
-      })
+      }, () => setNotifCount(c => c + 1))
       .subscribe()
-
     return () => { supabase.removeChannel(channel) }
   }, [profile.id])
 
-  // Load unread count
   useEffect(() => {
     supabase.from('notifications').select('id', { count: 'exact', head: true })
       .eq('user_id', profile.id).eq('is_read', false)
@@ -120,8 +92,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
   function toggleExpand(key: string) {
     setExpandedMenus(prev => {
       const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
+      next.has(key) ? next.delete(key) : next.add(key)
       return next
     })
   }
@@ -132,34 +103,33 @@ function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="h-screen flex bg-gray-50 dark:bg-gray-950 overflow-hidden">
-      {/* Mobile overlay */}
+    <div className="flex h-screen overflow-hidden bg-background">
+      {/* Mobile drawer overlay */}
       {sidebarOpen && (
-        <div className="fixed inset-0 bg-black/30 z-40 lg:hidden" onClick={() => setSidebarOpen(false)} />
+        <div className="fixed inset-0 z-40 bg-black/30 lg:hidden" onClick={() => setSidebarOpen(false)} />
       )}
 
       {/* Sidebar */}
       <aside className={cn(
-        'fixed inset-y-0 left-0 z-50 w-64 bg-white border-r shadow-sm flex flex-col transition-transform lg:translate-x-0 lg:static lg:z-auto',
+        'fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col border-r border-border bg-sidebar text-sidebar-foreground transition-transform lg:static lg:z-auto lg:translate-x-0',
         sidebarOpen ? 'translate-x-0' : '-translate-x-full'
       )}>
-        {/* Logo */}
-        <div className="h-16 flex items-center gap-3 px-5 border-b">
-          <div className="w-9 h-9 bg-blue-600 rounded-lg flex items-center justify-center text-white font-bold text-lg">🔧</div>
+        {/* Brand */}
+        <div className="flex items-center gap-3 border-b border-border px-5 py-[18px]">
+          <div className="grid h-9 w-9 place-items-center rounded-[10px] bg-primary text-lg text-primary-foreground">🔧</div>
           <div>
-            <div className="text-sm font-bold text-gray-900">RepairDesk</div>
-            <div className="text-xs text-gray-500">Repair Helpdesk</div>
+            <div className="text-sm font-bold leading-tight">RepairDesk</div>
+            <div className="text-[11px] text-muted-foreground">Repair Helpdesk</div>
           </div>
         </div>
 
         {/* Nav */}
-        <nav className="flex-1 py-4 overflow-y-auto px-3 space-y-1">
+        <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-3">
           {visibleNav.map(item => {
             const isActive = pathname === item.href
             const hasChildren = item.children && item.children.length > 0
             const isExpanded = expandedMenus.has(item.label)
             const Icon = ICON_MAP[item.icon]
-
             return (
               <div key={item.label}>
                 <Link
@@ -169,33 +139,35 @@ function AppShell({ children }: { children: React.ReactNode }) {
                     else setSidebarOpen(false)
                   }}
                   className={cn(
-                    'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors',
-                    isActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-700 hover:bg-gray-100'
+                    'flex items-center gap-3 rounded-[10px] px-3 py-2.5 text-[13px] transition-colors',
+                    isActive
+                      ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
+                      : 'text-sidebar-foreground hover:bg-muted'
                   )}
                 >
-                  {Icon && <Icon className="w-5 h-5 shrink-0" />}
+                  {Icon && <Icon className="h-[18px] w-[18px] shrink-0 opacity-70" />}
                   <span className="flex-1">{item.label}</span>
                   {hasChildren && (
-                    isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />
+                    isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />
                   )}
                 </Link>
-
                 {hasChildren && isExpanded && (
-                  <div className="ml-8 mt-1 space-y-1">
+                  <div className="mt-0.5 flex flex-col gap-0.5 pl-8">
                     {item.children!.map(child => {
                       const childActive = pathname === child.href
                       const ChildIcon = ICON_MAP[child.icon]
                       return (
                         <Link
-                          key={child.href}
-                          href={child.href}
+                          key={child.href} href={child.href}
                           onClick={() => setSidebarOpen(false)}
                           className={cn(
-                            'flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors',
-                            childActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100'
+                            'flex items-center gap-2 rounded-[10px] px-3 py-2 text-[13px] transition-colors',
+                            childActive
+                              ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
+                              : 'text-muted-foreground hover:bg-muted'
                           )}
                         >
-                          {ChildIcon && <ChildIcon className="w-4 h-4" />}
+                          {ChildIcon && <ChildIcon className="h-4 w-4" />}
                           {child.label}
                         </Link>
                       )
@@ -208,64 +180,45 @@ function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
 
         {/* Footer */}
-        <div className="border-t p-4">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-9 h-9 rounded-full bg-blue-100 flex items-center justify-center text-blue-700 font-semibold text-sm">
-              {getInitials(profile.display_name)}
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-medium text-gray-900 truncate">{profile.display_name}</div>
-              <div className="text-xs text-gray-500">{role && ROLE_LABELS[role]}</div>
-            </div>
+        <div className="flex items-center gap-2.5 border-t border-border p-3">
+          <Avatar name={profile.display_name} size="md" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[13px] font-medium text-sidebar-foreground">{profile.display_name}</div>
+            <div className="text-[11px] text-muted-foreground">{role && ROLE_LABELS[role]}</div>
           </div>
-          <Link
-            href="/profile"
-            onClick={() => setSidebarOpen(false)}
-            className="flex items-center gap-2 w-full px-3 py-2 mb-1 text-sm text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
-          >
-            <UserRound className="w-4 h-4" />
-            โปรไฟล์
+          <Link href="/profile" onClick={() => setSidebarOpen(false)}>
+            <IconButton label="โปรไฟล์" className="h-8 w-8 border-0"><UserRound className="h-4 w-4" /></IconButton>
           </Link>
-          <button
-            onClick={handleSignOut}
-            className="flex items-center gap-2 w-full px-3 py-2 text-sm text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-          >
-            <LogOut className="w-4 h-4" />
-            ออกจากระบบ
-          </button>
+          <IconButton label="ออกจากระบบ" onClick={handleSignOut} className="h-8 w-8 border-0 text-destructive hover:bg-[color-mix(in_srgb,var(--destructive)_10%,transparent)]">
+            <LogOut className="h-4 w-4" />
+          </IconButton>
         </div>
       </aside>
 
-      {/* Main content */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Top header */}
-        <header className="h-16 bg-white border-b flex items-center justify-between px-4 lg:px-6">
-          <button
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="lg:hidden p-2 rounded-lg hover:bg-gray-100"
-          >
-            {sidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
-
+      {/* Main */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-[60px] shrink-0 items-center gap-3 border-b border-border bg-background px-5">
+          <IconButton label="เมนู" className="lg:hidden" onClick={() => setSidebarOpen(!sidebarOpen)}>
+            {sidebarOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </IconButton>
+          <Breadcrumbs />
           <div className="flex-1" />
-
-          <button onClick={toggleTheme} className="p-2 rounded-lg hover:bg-gray-100" title={theme === 'dark' ? 'Switch to light' : 'Switch to dark'}>
-            {theme === 'dark' ? <Sun className="w-5 h-5 text-yellow-500" /> : <Moon className="w-5 h-5 text-gray-600" />}
-          </button>
-
-          <Link href="/" className="relative p-2 rounded-lg hover:bg-gray-100">
-            <Bell className="w-5 h-5 text-gray-600" />
-            {notifCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 bg-red-500 text-white text-xs w-5 h-5 rounded-full flex items-center justify-center font-medium">
-                {notifCount > 9 ? '9+' : notifCount}
-              </span>
-            )}
+          <IconButton label={theme === 'dark' ? 'สวิตช์ธีมสว่าง' : 'สวิตช์ธีมมืด'} onClick={toggleTheme}>
+            {theme === 'dark' ? <Sun className="h-[18px] w-[18px] text-yellow-500" /> : <Moon className="h-[18px] w-[18px] text-muted-foreground" />}
+          </IconButton>
+          <Link href="/" className="relative">
+            <IconButton label="การแจ้งเตือน">
+              <Bell className="h-[18px] w-[18px] text-muted-foreground" />
+              {notifCount > 0 && (
+                <span className="absolute -right-1 -top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full border-2 border-background bg-destructive px-1 text-[10px] font-semibold text-destructive-foreground">
+                  {notifCount > 9 ? '9+' : notifCount}
+                </span>
+              )}
+            </IconButton>
           </Link>
         </header>
 
-        {/* Page content */}
-        <main className="flex-1 p-4 lg:p-6 overflow-auto">
-          <Breadcrumbs />
+        <main className="flex-1 overflow-auto p-4 lg:p-6">
           {children}
         </main>
       </div>
