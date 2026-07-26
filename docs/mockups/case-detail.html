@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RepairDesk — Case Detail Mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  /* Same tokens — consistency with the other two mockups */
+  :root {
+    --background: #ffffff;
+    --foreground: #0f172a;
+    --card: #ffffff;
+    --card-foreground: #0f172a;
+    --muted: #f1f5f9;
+    --muted-foreground: #64748b;
+    --border: #e2e8f0;
+    --input: #e2e8f0;
+    --ring: #2563eb;
+    --primary: #2563eb;
+    --primary-foreground: #ffffff;
+    --primary-hover: #1d4ed8;
+    --destructive: #f43f5e;
+    --destructive-foreground: #ffffff;
+    --success: #059669;
+    --warning: #f59e0b;
+    --radius: 0.75rem;
+    --shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.05);
+    --shadow-md: 0 4px 12px -2px rgb(15 23 42 / 0.08), 0 2px 4px -2px rgb(15 23 42 / 0.04);
+    --shadow-lg: 0 12px 32px -4px rgb(15 23 42 / 0.12);
+    --sidebar: #ffffff;
+    --sidebar-foreground: #0f172a;
+    --sidebar-accent: #eff6ff;
+    --sidebar-accent-foreground: #1d4ed8;
+  }
+  .dark {
+    --background: #0a0f1d;
+    --foreground: #f8fafc;
+    --card: #111827;
+    --card-foreground: #f8fafc;
+    --muted: #1e293b;
+    --muted-foreground: #94a3b8;
+    --border: #1e293b;
+    --input: #1e293b;
+    --ring: #60a5fa;
+    --primary: #60a5fa;
+    --primary-foreground: #0a0f1d;
+    --primary-hover: #93c5fd;
+    --destructive: #fb7185;
+    --destructive-foreground: #0a0f1d;
+    --success: #34d399;
+    --warning: #fbbf24;
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+    --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.4);
+    --shadow-lg: 0 12px 32px -4px rgb(0 0 0 / 0.5);
+    --sidebar: #0d1424;
+    --sidebar-foreground: #e2e8f0;
+    --sidebar-accent: #1e293b;
+    --sidebar-accent-foreground: #93c5fd;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: 'Noto Sans Thai', system-ui, sans-serif;
+    background: var(--background);
+    color: var(--foreground);
+    line-height: 1.5;
+    font-size: 14px;
+  }
+  .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+
+  /* ─── Topbar (compact) ─── */
+  .topbar {
+    height: 56px;
+    border-bottom: 1px solid var(--border);
+    background: var(--background);
+    display: flex; align-items: center; gap: 14px;
+    padding: 0 20px;
+    position: sticky; top: 0; z-index: 10;
+  }
+  .back {
+    width: 34px; height: 34px;
+    border-radius: 9px; border: 1px solid var(--border);
+    background: var(--background); color: var(--foreground);
+    display: grid; place-items: center; cursor: pointer;
+  }
+  .back:hover { background: var(--muted); }
+  .crumbs { font-size: 13px; color: var(--muted-foreground); }
+  .crumbs .sep { opacity: .5; margin: 0 6px; }
+  .crumbs .cur { color: var(--foreground); font-weight: 500; }
+  .topbar .sp { flex: 1; }
+
+  .mode-toggle {
+    display: inline-flex;
+    background: var(--muted); border: 1px solid var(--border);
+    border-radius: 999px; padding: 3px; gap: 2px;
+  }
+  .mode-toggle button {
+    border: 0; background: transparent; color: var(--muted-foreground);
+    padding: 5px 10px; border-radius: 999px; font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .mode-toggle button.active { background: var(--background); color: var(--foreground); box-shadow: var(--shadow-sm); }
+
+  /* ─── Page body ─── */
+  .wrap { padding: 20px 24px 64px; max-width: 1320px; margin: 0 auto; }
+
+  /* Header */
+  .case-head { margin-bottom: 20px; }
+  .case-head .row1 {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px;
+  }
+  .caseno {
+    font-size: 13px; color: var(--muted-foreground);
+    background: var(--muted); padding: 3px 10px; border-radius: 6px;
+  }
+  .case-head h1 {
+    margin: 0; font-size: 22px; font-weight: 700; line-height: 1.3;
+  }
+  .case-head .meta {
+    display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--muted-foreground); margin-top: 8px;
+  }
+  .case-head .meta strong { color: var(--foreground); font-weight: 500; }
+
+  /* SLA hero strip */
+  .sla-strip {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin: 16px 0 20px;
+  }
+  .sla-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 18px;
+    display: flex; align-items: center; gap: 14px;
+    background: var(--card);
+  }
+  .sla-card.danger  { border-color: color-mix(in srgb, var(--destructive) 40%, var(--border)); background: color-mix(in srgb, var(--destructive) 5%, var(--card)); }
+  .sla-card.warning { border-color: color-mix(in srgb, var(--warning) 40%, var(--border)); background: color-mix(in srgb, var(--warning) 6%, var(--card)); }
+  .sla-card.ok      { border-color: color-mix(in srgb, var(--success) 35%, var(--border)); }
+  .sla-card .icn {
+    width: 38px; height: 38px; border-radius: 10px;
+    display: grid; place-items: center; font-size: 18px; flex-shrink: 0;
+  }
+  .sla-card.danger .icn  { background: color-mix(in srgb, var(--destructive) 14%, transparent); color: var(--destructive); }
+  .sla-card.warning .icn { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
+  .sla-card.ok .icn      { background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); }
+  .sla-card .label { font-size: 12px; color: var(--muted-foreground); }
+  .sla-card .value { font-size: 15px; font-weight: 600; }
+  .sla-card.danger .value  { color: var(--destructive); }
+  .sla-card.warning .value { color: var(--warning); }
+
+  /* Action bar */
+  .actions {
+    display: flex; flex-wrap: wrap; gap: 10px;
+    padding: 14px 16px;
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    margin-bottom: 20px;
+  }
+  .btn {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    font: inherit; font-size: 13px; font-weight: 500;
+    border: 1px solid var(--border);
+    background: var(--background); color: var(--foreground);
+    cursor: pointer;
+    transition: background 120ms ease;
+  }
+  .btn:hover { background: var(--muted); }
+  .btn.primary { background: var(--primary); color: var(--primary-foreground); border-color: transparent; box-shadow: var(--shadow-sm); }
+  .btn.primary:hover { background: var(--primary-hover); }
+  .btn.success { background: var(--success); color: white; border-color: transparent; }
+  .btn.danger  { background: var(--destructive); color: var(--destructive-foreground); border-color: transparent; }
+  .btn.ghost   { border-color: transparent; background: transparent; }
+  .btn.ghost:hover { background: var(--muted); }
+  .btn sm { padding: 6px 10px; font-size: 12px; }
+  .actions .div { width: 1px; background: var(--border); margin: 0 4px; }
+
+  /* ─── Two-column layout ─── */
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 340px;
+    gap: 20px;
+    align-items: start;
+  }
+
+  /* Card */
+  .card {
+    background: var(--card); color: var(--card-foreground);
+    border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+    margin-bottom: 16px;
+  }
+  .card-h {
+    padding: 14px 18px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .card-h h3 { margin: 0; font-size: 14px; font-weight: 600; }
+  .card-h .sub { color: var(--muted-foreground); font-size: 12px; }
+  .card-b { padding: 18px; }
+
+  /* Description */
+  .desc { font-size: 14px; line-height: 1.65; color: var(--foreground); }
+  .desc + .desc-tools { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+
+  /* Timeline (activity + comments unified) */
+  .tl { padding: 4px 18px 18px; }
+  .tl-entry { display: grid; grid-template-columns: 36px 1fr; gap: 12px; padding: 10px 0; }
+  .tl-entry + .tl-entry { border-top: 1px solid var(--border); }
+  .tl-av {
+    width: 36px; height: 36px; border-radius: 999px;
+    background: var(--primary); color: var(--primary-foreground);
+    display: grid; place-items: center; font-size: 12px; font-weight: 600;
+  }
+  .tl-av.system { background: var(--muted); color: var(--muted-foreground); }
+  .tl-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; flex-wrap: wrap; }
+  .tl-name { font-size: 13px; font-weight: 600; }
+  .tl-time { font-size: 11px; color: var(--muted-foreground); }
+  .tl-badge {
+    font-size: 11px; padding: 1px 8px; border-radius: 999px;
+    background: var(--muted); color: var(--muted-foreground); font-weight: 500;
+  }
+  .tl-text { font-size: 14px; line-height: 1.55; color: var(--foreground); }
+  .tl-text.internal { background: color-mix(in srgb, var(--warning) 8%, transparent); padding: 8px 12px; border-radius: 8px; border-left: 3px solid var(--warning); }
+  .tl-status {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 500;
+  }
+  .tl-status.info    { background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary); }
+  .tl-status.success { background: color-mix(in srgb, var(--success) 12%, transparent); color: var(--success); }
+  .tl-status.danger  { background: color-mix(in srgb, var(--destructive) 12%, transparent); color: var(--destructive); }
+
+  /* Attachments in timeline */
+  .atts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .att {
+    width: 64px; height: 64px;
+    border-radius: 8px; overflow: hidden;
+    border: 1px solid var(--border);
+    background: linear-gradient(135deg, #64748b, #334155);
+    cursor: pointer; position: relative;
+  }
+  .att:hover { box-shadow: var(--shadow-md); }
+  .att .ft { position: absolute; bottom: 0; left: 0; right: 0; font-size: 9px; padding: 2px 4px; background: rgb(0 0 0 / .6); color: white; text-align: center; }
+
+  /* Composer (update form) */
+  .composer { padding: 14px 18px; border-top: 1px solid var(--border); background: var(--muted); }
+  .composer textarea {
+    width: 100%; min-height: 64px; resize: vertical;
+    padding: 10px 12px;
+    font: inherit; font-size: 13px;
+    background: var(--background); color: var(--foreground);
+    border: 1px solid var(--input); border-radius: 10px; outline: none;
+  }
+  .composer textarea:focus { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 18%, transparent); }
+  .composer .row { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .composer .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 8px; font-size: 12px;
+    background: var(--background); border: 1px solid var(--border);
+  }
+  .chip .x { cursor: pointer; opacity: .5; }
+  .composer .sp { flex: 1; }
+
+  /* Sidebar */
+  .side .card { margin-bottom: 14px; }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 6px 12px; font-size: 13px; padding: 4px 0; }
+  .kv + .kv { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 6px; }
+  .kv .k { color: var(--muted-foreground); }
+  .kv .v { color: var(--foreground); font-weight: 500; }
+  .kv .v.mono { font-weight: 400; }
+
+  .assigned {
+    display: flex; align-items: center; gap: 10px;
+  }
+  .assigned .av {
+    width: 36px; height: 36px; border-radius: 999px;
+    background: var(--primary); color: var(--primary-foreground);
+    display: grid; place-items: center; font-size: 12px; font-weight: 600;
+  }
+  .assigned .nm { font-size: 13px; font-weight: 500; }
+  .assigned .rl { font-size: 11px; color: var(--muted-foreground); }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 500;
+  }
+  .badge.ok      { background: color-mix(in srgb, var(--success) 12%, transparent); color: var(--success); }
+  .badge.warning { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
+  .badge.danger  { background: color-mix(in srgb, var(--destructive) 12%, transparent); color: var(--destructive); }
+  .badge.info    { background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary); }
+  .badge.neutral { background: var(--muted); color: var(--muted-foreground); }
+
+  /* Confirm banner (resolved → waiting for confirmation) */
+  .banner {
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 16px; border-radius: var(--radius);
+    background: color-mix(in srgb, var(--primary) 8%, var(--card));
+    border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--border));
+    margin-bottom: 16px;
+  }
+  .banner .ic { font-size: 20px; }
+  .banner .txt { flex: 1; font-size: 13px; }
+  .banner .txt strong { font-weight: 600; }
+
+  /* Responsive */
+  @media (max-width: 980px) {
+    .grid { grid-template-columns: 1fr; }
+    .sla-strip { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 640px) {
+    .wrap { padding: 14px 12px 40px; }
+    .case-head h1 { font-size: 18px; }
+    .actions { flex-direction: column; }
+    .actions .btn { width: 100%; justify-content: center; }
+    .actions .div { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Compact topbar for context -->
+<header class="topbar">
+  <button class="back" title="กลับ">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+  </button>
+  <div class="crumbs">
+    <span>เคสทั้งหมด</span><span class="sep">/</span><span class="cur mono">REP-26-0042</span>
+  </div>
+  <div class="sp"></div>
+  <div class="mode-toggle">
+    <button id="btn-light" class="active" type="button">☀️</button>
+    <button id="btn-dark" type="button">🌙</button>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <!-- ───────── Header ───────── -->
+  <div class="case-head">
+    <div class="row1">
+      <span class="caseno mono">REP-26-0042</span>
+      <span class="badge info"><span class="dot"></span>กำลังดำเนินการ</span>
+      <span class="badge neutral">ปกติ</span>
+    </div>
+    <h1>จอฟ้า เครื่องค้างบ่อย (HP EliteDesk 800 G6)</h1>
+    <div class="meta">
+      <span>หมวดหมู่: <strong>Hardware › จอฟ้า/จอดำ/ค้าง</strong></span>
+      <span>สร้าง: <strong>26 ก.ค. 09:12</strong></span>
+      <span>โดย: <strong>สมหญิง ท. (helpdesk)</strong></span>
+    </div>
+  </div>
+
+  <!-- ───────── SLA hero strip ───────── -->
+  <div class="sla-strip">
+    <div class="sla-card ok">
+      <div class="icn">⚡</div>
+      <div>
+        <div class="label">Response SLA</div>
+        <div class="value">✅ ตอบรับภายใน 1 ชม. 20 นาที</div>
+      </div>
+    </div>
+    <div class="sla-card warning">
+      <div class="icn">🔧</div>
+      <div>
+        <div class="label">Onsite SLA</div>
+        <div class="value">⚠️ เหลือ 2 ชม. 15 นาที</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ───────── Action bar ───────── -->
+  <div class="actions">
+    <button class="btn primary">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+      ดำเนินการเสร็จสิ้น
+    </button>
+    <button class="btn">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+      พักการดำเนินการ
+    </button>
+    <div class="div"></div>
+    <button class="btn ghost">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>
+      มอบหมายช่าง
+    </button>
+    <button class="btn ghost">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v2"/><polyline points="7 13 12 18 17 13"/><line x1="12" y1="3" x2="12" y2="18"/></svg>
+      รวมเคส
+    </button>
+    <div style="flex:1"></div>
+    <button class="btn danger ghost">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 01-2 2H9a2 2 0 01-2-2L5 6"/></svg>
+      ยกเลิกเคส
+    </button>
+  </div>
+
+  <!-- ───────── Confirmation banner (visible only at resolved state) ───────── -->
+  <!-- Commented to show the in_progress state, but here's how resolved looks:
+  <div class="banner">
+    <div class="ic">⏳</div>
+    <div class="txt">
+      <strong>รอการยืนยัน</strong> — ช่างแจ้งว่าดำเนินการเสร็จสิ้นแล้ว ผู้แจ้งต้องยืนยันผล
+    </div>
+    <button class="btn success sm">✓ ยืนยันผล</button>
+    <button class="btn danger ghost sm">✕ ไม่ยอมรับ</button>
+  </div>
+  -->
+
+  <!-- ───────── Two columns ───────── -->
+  <div class="grid">
+
+    <!-- Main column -->
+    <div>
+
+      <!-- Description -->
+      <div class="card">
+        <div class="card-h">
+          <h3>รายละเอียด</h3>
+          <button class="btn ghost sm" style="padding:4px 8px;font-size:12px">แก้ไข</button>
+        </div>
+        <div class="card-b">
+          <p class="desc">เครื่อง HP EliteDesk 800 G6 อาคาร INC2 ชั้น 4 ห้อง 412 จอฟ้าบ่อยมาก เฉลี่ยวันละ 3-4 ครั้ง ต้องกดรีสตาร์ททุกครั้ง ลองติดตั้งไดรเวอร์การ์ดจอใหม่แล้วยังไม่ดีขึ้น รบกวนตรวจเช็คด่วน เนื่องจากใช้งานเป็นเครื่อง server งานวิจัย</p>
+        </div>
+      </div>
+
+      <!-- Activity / Comments timeline -->
+      <div class="card">
+        <div class="card-h">
+          <div>
+            <h3>กิจกรรมและความคิดเห็น</h3>
+            <div class="sub">8 รายการ · เรียงจากใหม่ไปเก่า</div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button class="btn ghost sm" style="padding:4px 10px;font-size:12px">ทั้งหมด</button>
+            <button class="btn ghost sm" style="padding:4px 10px;font-size:12px">ความคิดเห็น</button>
+          </div>
+        </div>
+
+        <div class="tl">
+          <!-- comment from vendor staff -->
+          <div class="tl-entry">
+            <div class="tl-av">ศ</div>
+            <div>
+              <div class="tl-head">
+                <span class="tl-name">ศักดิ์ ผ. (vendor_staff)</span>
+                <span class="tl-time">10 นาทีที่แล้ว</span>
+              </div>
+              <div class="tl-text">รับทราบครับ เดี๋ยวช่างเข้าไปตรวจเช็คภายใน 30 นาที อาการนี้น่าจะเป็นการ์ดจอหรือแรม ต้องทดสอบสลับชิ้น</div>
+              <div class="atts">
+                <div class="att"><div class="ft">IMG_2026.jpg</div></div>
+                <div class="att"><div class="ft">test_log.png</div></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- internal comment (helpdesk) -->
+          <div class="tl-entry">
+            <div class="tl-av">ส</div>
+            <div>
+              <div class="tl-head">
+                <span class="tl-name">สมหญิง ท. (helpdesk)</span>
+                <span class="tl-time">25 นาทีที่แล้ว</span>
+                <span class="tl-badge">🔒 ภายใน</span>
+              </div>
+              <div class="tl-text internal">ผู้ใช้บ่นว่าด่วนมาก เป็นเครื่อง server ของห้องวิจัย หากช้ากว่านี้จะร้องเรียนหัวหน้างาน ช่วยเร่งให้หน่อยค่ะ</div>
+            </div>
+          </div>
+
+          <!-- status change (system-generated, from trigger) -->
+          <div class="tl-entry">
+            <div class="tl-av system">⚙</div>
+            <div>
+              <div class="tl-head">
+                <span class="tl-name">ระบบ</span>
+                <span class="tl-time">1 ชม. ที่แล้ว</span>
+              </div>
+              <div class="tl-text">
+                <span class="tl-status info">รอตอบรับ → กำลังดำเนินการ</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- comment with attachment from helpdesk -->
+          <div class="tl-entry">
+            <div class="tl-av">ส</div>
+            <div>
+              <div class="tl-head">
+                <span class="tl-name">สมหญิง ท. (helpdesk)</span>
+                <span class="tl-time">1 ชม. ที่แล้ว</span>
+              </div>
+              <div class="tl-text">แนบรูปหน้าจอตอนที่ฟ้าครับ สังเกตว่าเป็นที่หน้าจอเดสก์ท็อปเท่านั้น โปรแกรมอื่นยังใช้ได้</div>
+              <div class="atts">
+                <div class="att"><div class="ft">bluescreen.jpg</div></div>
+                <div class="att"><div class="ft">error.png</div></div>
+                <div class="att"><div class="ft">desk.jpg</div></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- creation (system) -->
+          <div class="tl-entry">
+            <div class="tl-av system">⚙</div>
+            <div>
+              <div class="tl-head">
+                <span class="tl-name">ระบบ</span>
+                <span class="tl-time">1 ชม. 20 นาที ที่แล้ว</span>
+              </div>
+              <div class="tl-text">
+                <span class="tl-status info">สร้างเคสใหม่</span>
+                <span style="color:var(--muted-foreground);font-size:13px"> · หมวดหมู่อัตโนมัติ: Hardware › จอฟ้า/จอดำ/ค้าง</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Composer -->
+        <div class="composer">
+          <textarea placeholder="เพิ่มความคิดเห็นหรืออัปเดตสถานะ..."></textarea>
+          <div class="row">
+            <button class="btn ghost sm" style="padding:6px 10px;font-size:12px">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>
+              แนบไฟล์
+            </button>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted-foreground);cursor:pointer">
+              <input type="checkbox"> 🔒 ความคิดเห็นภายใน
+            </label>
+            <div class="sp"></div>
+            <button class="btn primary sm" style="padding:6px 14px;font-size:12px">ส่ง</button>
+          </div>
+          <div class="chips" style="margin-top:8px">
+            <span class="chip">📷 blue_screen.jpg <span class="x">✕</span></span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Sidebar -->
+    <div class="side">
+
+      <!-- Assignment -->
+      <div class="card">
+        <div class="card-h"><h3>การมอบหมาย</h3></div>
+        <div class="card-b">
+          <div class="assigned">
+            <div class="av">ศ</div>
+            <div>
+              <div class="nm">ศักดิ์ พ.</div>
+              <div class="rl">ช่างผู้ให้เช่า · NSTDA IT</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Asset -->
+      <div class="card">
+        <div class="card-h"><h3>ครุภัณฑ์</h3></div>
+        <div class="card-b">
+          <div class="kv">
+            <div class="k">รหัส</div><div class="v mono">NSTDA-PC-0412</div>
+          </div>
+          <div class="kv">
+            <div class="k">รุ่น</div><div class="v">HP EliteDesk 800 G6</div>
+          </div>
+          <div class="kv">
+            <div class="k">ผู้ให้เช่า</div><div class="v">NSTDA IT Solutions</div>
+          </div>
+          <div class="kv">
+            <div class="k">ที่ตั้ง</div><div class="v">INC2 ชั้น 4 ห้อง 412</div>
+          </div>
+          <div class="kv">
+            <div class="k">สถานะ</div><div class="v"><span class="badge warning">อยู่ระหว่างซ่อม</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SLA details -->
+      <div class="card">
+        <div class="card-h"><h3>SLA & การเลื่อนระดับ</h3></div>
+        <div class="card-b">
+          <div class="kv">
+            <div class="k">Response DL</div><div class="v mono">26 ก.ค. 13:12</div>
+          </div>
+          <div class="kv">
+            <div class="k">ตอบรับเมื่อ</div><div class="v mono" style="color:var(--success)">26 ก.ค. 10:32</div>
+          </div>
+          <div class="kv">
+            <div class="k">Onsite DL</div><div class="v mono" style="color:var(--warning)">26 ก.ค. 16:30</div>
+          </div>
+          <div class="kv">
+            <div class="k">ระดับเลื่อน</div><div class="v"><span class="badge neutral">ปกติ</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Details -->
+      <div class="card">
+        <div class="card-h"><h3>รายละเอียด</h3></div>
+        <div class="card-b">
+          <div class="kv">
+            <div class="k">เลขแบตช์</div><div class="v mono">—</div>
+          </div>
+          <div class="kv">
+            <div class="k">อัปเดตล่าสุด</div><div class="v mono">10 นาทีที่แล้ว</div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+  const btnLight = document.getElementById('btn-light');
+  const btnDark  = document.getElementById('btn-dark');
+  function setTheme(t) {
+    document.documentElement.classList.toggle('dark', t === 'dark');
+    btnLight.classList.toggle('active', t === 'light');
+    btnDark.classList.toggle('active', t === 'dark');
+  }
+  btnLight.addEventListener('click', () => setTheme('light'));
+  btnDark.addEventListener('click', () => setTheme('dark'));
+</script>
+</body>
+</html>

@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RepairDesk — Dashboard Mockup Preview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  /* ───────── Design tokens (exactly as proposed in spec section 1) ───────── */
+  :root {
+    --background: #ffffff;
+    --foreground: #0f172a;          /* slate-900 */
+    --card: #ffffff;
+    --card-foreground: #0f172a;
+    --muted: #f1f5f9;                /* slate-100 */
+    --muted-foreground: #64748b;     /* slate-500 */
+    --border: #e2e8f0;               /* slate-200 */
+    --input: #e2e8f0;
+    --ring: #2563eb;                 /* blue-600 */
+    --primary: #2563eb;              /* blue-600, unchanged */
+    --primary-foreground: #ffffff;
+    --destructive: #f43f5e;          /* rose-500 */
+    --success: #059669;              /* emerald-600 */
+    --warning: #f59e0b;              /* amber-500 */
+    --radius: 0.75rem;               /* 12px — friendly, Notion-ish */
+    --shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.05);
+    --shadow-md: 0 4px 12px -2px rgb(15 23 42 / 0.08), 0 2px 4px -2px rgb(15 23 42 / 0.04);
+    --shadow-lg: 0 12px 32px -4px rgb(15 23 42 / 0.12);
+  }
+  .dark {
+    --background: #0a0f1d;           /* slate-950-ish */
+    --foreground: #f8fafc;
+    --card: #111827;                 /* slate-900 */
+    --card-foreground: #f8fafc;
+    --muted: #1e293b;                /* slate-800 */
+    --muted-foreground: #94a3b8;     /* slate-400 */
+    --border: #1e293b;
+    --input: #1e293b;
+    --ring: #60a5fa;
+    --primary: #60a5fa;              /* blue-400 — brighter for dark */
+    --primary-foreground: #0a0f1d;
+    --destructive: #fb7185;
+    --success: #34d399;
+    --warning: #fbbf24;
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+    --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.4);
+    --shadow-lg: 0 12px 32px -4px rgb(0 0 0 / 0.5);
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Noto Sans Thai', system-ui, sans-serif;
+    background: var(--background);
+    color: var(--foreground);
+    margin: 0;
+    padding: 32px 24px 64px;
+    line-height: 1.5;
+  }
+  .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+
+  /* ───────── Page chrome ───────── */
+  .page-header {
+    max-width: 1280px;
+    margin: 0 auto 32px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .page-header h1 { margin: 0; font-size: 24px; font-weight: 700; }
+  .page-header .crumb { color: var(--muted-foreground); font-size: 14px; }
+
+  .mode-toggle {
+    display: inline-flex;
+    background: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 4px;
+    gap: 4px;
+  }
+  .mode-toggle button {
+    border: 0;
+    background: transparent;
+    color: var(--muted-foreground);
+    padding: 6px 14px;
+    border-radius: 999px;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .mode-toggle button.active {
+    background: var(--background);
+    color: var(--foreground);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .frame {
+    max-width: 1280px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+
+  /* ───────── Primitive: Card ───────── */
+  .card {
+    background: var(--card);
+    color: var(--card-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+  }
+  .card-pad { padding: 20px 24px; }
+  .card-header {
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .card-header h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  .card-header .sub { color: var(--muted-foreground); font-size: 13px; }
+
+  /* ───────── Stat strip (compact, 4-up) ───────── */
+  .stat-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+  }
+  .stat {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 14px 18px;
+  }
+  .stat .icon {
+    width: 40px; height: 40px;
+    border-radius: 10px;
+    display: grid; place-items: center;
+    font-size: 18px;
+    flex-shrink: 0;
+  }
+  .stat .icon.blue   { background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); }
+  .stat .icon.amber  { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
+  .stat .icon.rose   { background: color-mix(in srgb, var(--destructive) 14%, transparent); color: var(--destructive); }
+  .stat .icon.slate  { background: var(--muted); color: var(--muted-foreground); }
+  .stat .num { font-size: 24px; font-weight: 700; line-height: 1.1; }
+  .stat .lbl { color: var(--muted-foreground); font-size: 13px; }
+
+  /* ───────── Work queue (the lead section) ───────── */
+  .queue-item {
+    display: grid;
+    grid-template-columns: 12px 130px 1fr 110px 140px 90px;
+    align-items: center;
+    gap: 16px;
+    padding: 14px 24px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    transition: background 120ms ease;
+  }
+  .queue-item:last-child { border-bottom: 0; }
+  .queue-item:hover { background: var(--muted); }
+  .queue-item .dot { width: 10px; height: 10px; border-radius: 999px; }
+  .queue-item .dot.rose  { background: var(--destructive); }
+  .queue-item .dot.amber { background: var(--warning); }
+  .queue-item .dot.slate { background: var(--muted-foreground); opacity: .5; }
+  .queue-item .caseno { font-size: 13px; }
+  .queue-item .title { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .queue-item .meta  { color: var(--muted-foreground); font-size: 13px; }
+  .queue-item .right { text-align: right; font-size: 13px; color: var(--muted-foreground); }
+
+  /* ───────── Badge primitive ───────── */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .badge.ok       { background: color-mix(in srgb, var(--success) 12%, transparent); color: var(--success); }
+  .badge.warning  { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
+  .badge.danger   { background: color-mix(in srgb, var(--destructive) 12%, transparent); color: var(--destructive); }
+  .badge.info     { background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary); }
+  .badge.neutral  { background: var(--muted); color: var(--muted-foreground); }
+
+  /* ───────── Button primitive ───────── */
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    font: inherit; font-size: 13px; font-weight: 500;
+    border: 1px solid var(--border);
+    background: var(--background);
+    color: var(--foreground);
+    cursor: pointer;
+    transition: background 120ms ease, box-shadow 120ms ease;
+  }
+  .btn:hover { background: var(--muted); }
+  .btn-primary {
+    background: var(--primary); color: var(--primary-foreground);
+    border-color: transparent;
+    box-shadow: var(--shadow-sm);
+  }
+  .btn-primary:hover { background: color-mix(in srgb, var(--primary) 88%, black); }
+
+  /* ───────── Charts row (2-col) ───────── */
+  .grid-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 20px; }
+  .bar-chart { display: flex; align-items: flex-end; gap: 10px; height: 160px; padding-top: 8px; }
+  .bar-chart .bar {
+    flex: 1;
+    background: linear-gradient(to top, var(--primary), color-mix(in srgb, var(--primary) 60%, white));
+    border-radius: 6px 6px 0 0;
+    position: relative;
+    min-height: 8px;
+  }
+  .bar-chart .bar .v {
+    position: absolute; top: -22px; left: 50%; transform: translateX(-50%);
+    font-size: 11px; color: var(--muted-foreground);
+  }
+  .bar-chart .bar .x {
+    position: absolute; bottom: -22px; left: 50%; transform: translateX(-50%);
+    font-size: 11px; color: var(--muted-foreground);
+  }
+  .bar-chart-wrap { padding: 28px 24px 36px; }
+
+  .donut-wrap { padding: 24px; display: flex; align-items: center; gap: 24px; }
+  .donut {
+    width: 120px; height: 120px; border-radius: 999px;
+    background: conic-gradient(
+      var(--primary) 0 38%,
+      var(--success) 38% 64%,
+      var(--warning) 64% 82%,
+      #8b5cf6 82% 92%,
+      var(--muted-foreground) 92% 100%
+    );
+    position: relative;
+    flex-shrink: 0;
+  }
+  .donut::after {
+    content: ''; position: absolute; inset: 22px;
+    background: var(--card); border-radius: 999px;
+  }
+  .legend { display: grid; gap: 8px; font-size: 13px; }
+  .legend .row { display: flex; align-items: center; gap: 8px; }
+  .legend .sw { width: 10px; height: 10px; border-radius: 3px; }
+  .legend .pc { margin-left: auto; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+
+  /* ───────── Footer note ───────── */
+  .note {
+    max-width: 1280px; margin: 40px auto 0;
+    color: var(--muted-foreground); font-size: 13px;
+    border-top: 1px solid var(--border); padding-top: 20px;
+  }
+  .note code { background: var(--muted); padding: 2px 6px; border-radius: 4px; font-size: 12px; }
+
+  /* ───────── Responsive ───────── */
+  @media (max-width: 1024px) {
+    .stat-strip { grid-template-columns: repeat(2, 1fr); }
+    .grid-2 { grid-template-columns: 1fr; }
+    .queue-item { grid-template-columns: 12px 120px 1fr 110px 90px; }
+    .queue-item .meta:nth-of-type(2) { display: none; }
+  }
+  @media (max-width: 640px) {
+    body { padding: 16px 12px 40px; }
+    .stat-strip { grid-template-columns: 1fr; }
+    .queue-item { grid-template-columns: 12px 1fr 90px; padding: 12px 16px; gap: 10px; }
+    .queue-item .caseno, .queue-item .meta { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="page-header">
+  <div>
+    <div class="crumb">หน้าหลัก · <span class="mono">/</span></div>
+    <h1>แดชบอร์ด</h1>
+  </div>
+  <div class="mode-toggle" role="tablist" aria-label="theme">
+    <button id="btn-light" class="active" type="button">☀️ Light</button>
+    <button id="btn-dark" type="button">🌙 Dark</button>
+  </div>
+</div>
+
+<div class="frame">
+
+  <!-- ───────── Stat strip (compact) ───────── -->
+  <div class="stat-strip">
+    <div class="card stat">
+      <div class="icon blue">📂</div>
+      <div>
+        <div class="num">24</div>
+        <div class="lbl">เปิดอยู่</div>
+      </div>
+    </div>
+    <div class="card stat">
+      <div class="icon amber">⚠️</div>
+      <div>
+        <div class="num">3</div>
+        <div class="lbl">ใกล้เกินกำหนด</div>
+      </div>
+    </div>
+    <div class="card stat">
+      <div class="icon rose">🔴</div>
+      <div>
+        <div class="num">5</div>
+        <div class="lbl">เกินกำหนด</div>
+      </div>
+    </div>
+    <div class="card stat">
+      <div class="icon slate">⏸️</div>
+      <div>
+        <div class="num">2</div>
+        <div class="lbl">พักการดำเนินการ</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ───────── Work queue (lead section) ───────── -->
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3>รายการที่ต้องดำเนินการ</h3>
+        <div class="sub">เรียงตามความเร่งด่วนของ SLA</div>
+      </div>
+      <button class="btn">ดูทั้งหมด →</button>
+    </div>
+
+    <div class="queue-item">
+      <div class="dot rose"></div>
+      <div class="caseno mono">REP-26-0042</div>
+      <div class="title">จอฟ้า เครื่องค้างบ่อย (HP EliteDesk)</div>
+      <div class="meta">Hardware › จอฟ้า/จอดำ/ค้าง</div>
+      <div class="meta">2026-07-26 09:12</div>
+      <div class="right"><span class="badge danger">เกินกำหนด 2ชม.</span></div>
+    </div>
+
+    <div class="queue-item">
+      <div class="dot rose"></div>
+      <div class="caseno mono">REP-26-0039</div>
+      <div class="title">เครื่องพิมพ์ไม่ตอบสนอง (Canon LBP)</div>
+      <div class="meta">Printer › พิมพ์ไม่ออก</div>
+      <div class="meta">2026-07-26 08:30</div>
+      <div class="right"><span class="badge danger">เกินกำหนด 45นาที</span></div>
+    </div>
+
+    <div class="queue-item">
+      <div class="dot amber"></div>
+      <div class="caseno mono">REP-26-0045</div>
+      <div class="title">เน็ตใช้งานไม่ได้ อาคาร INC2 ชั้น 4</div>
+      <div class="meta">Network › เน็ตไม่ทำงาน</div>
+      <div class="meta">2026-07-26 10:01</div>
+      <div class="right"><span class="badge warning">เหลือ 30นาที</span></div>
+    </div>
+
+    <div class="queue-item">
+      <div class="dot amber"></div>
+      <div class="caseno mono">REP-26-0046</div>
+      <div class="title">Outlook ล็อกอินไม่ได้</div>
+      <div class="meta">Account › ล็อกอินไม่ได้</div>
+      <div class="meta">2026-07-26 10:18</div>
+      <div class="right"><span class="badge warning">เหลือ 50นาที</span></div>
+    </div>
+
+    <div class="queue-item">
+      <div class="dot slate"></div>
+      <div class="caseno mono">REP-26-0047</div>
+      <div class="title">คีย์บอร์ดพิมพ์ไม่ตรงตัว</div>
+      <div class="meta">Hardware › คีย์บอร์ด/เมาส์</div>
+      <div class="meta">2026-07-26 10:25</div>
+      <div class="right"><span class="badge neutral">รอตอบรับ</span></div>
+    </div>
+
+    <div class="queue-item">
+      <div class="dot slate"></div>
+      <div class="caseno mono">REP-26-0048</div>
+      <div class="title">ติดตั้งซอฟต์แวร์ SPSS</div>
+      <div class="meta">Software › ติดตั้ง</div>
+      <div class="meta">2026-07-26 10:31</div>
+      <div class="right"><span class="badge neutral">รอตอบรับ</span></div>
+    </div>
+  </div>
+
+  <!-- ───────── Charts row ───────── -->
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3>แนวโน้มรายสัปดาห์</h3>
+          <div class="sub">จำนวนเคสที่เปิดใหม่ 8 สัปดาห์ที่ผ่านมา</div>
+        </div>
+      </div>
+      <div class="bar-chart-wrap">
+        <div class="bar-chart">
+          <div class="bar" style="height: 45%"><span class="v">9</span><span class="x">ส22</span></div>
+          <div class="bar" style="height: 60%"><span class="v">12</span><span class="x">ส23</span></div>
+          <div class="bar" style="height: 35%"><span class="v">7</span><span class="x">ส24</span></div>
+          <div class="bar" style="height: 75%"><span class="v">15</span><span class="x">ส25</span></div>
+          <div class="bar" style="height: 50%"><span class="v">10</span><span class="x">ส26</span></div>
+          <div class="bar" style="height: 85%"><span class="v">17</span><span class="x">ส27</span></div>
+          <div class="bar" style="height: 65%"><span class="v">13</span><span class="x">ส28</span></div>
+          <div class="bar" style="height: 55%"><span class="v">11</span><span class="x">ส29</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3>การกระจายตามหมวดหมู่</h3>
+          <div class="sub">เคสเปิดอยู่ทั้งหมด 24 รายการ</div>
+        </div>
+      </div>
+      <div class="donut-wrap">
+        <div class="donut" aria-label="category donut"></div>
+        <div class="legend">
+          <div class="row"><span class="sw" style="background:var(--primary)"></span> Hardware <span class="pc">38%</span></div>
+          <div class="row"><span class="sw" style="background:var(--success)"></span> Software <span class="pc">26%</span></div>
+          <div class="row"><span class="sw" style="background:var(--warning)"></span> Network <span class="pc">18%</span></div>
+          <div class="row"><span class="sw" style="background:#8b5cf6"></span> Printer <span class="pc">10%</span></div>
+          <div class="row"><span class="sw" style="background:var(--muted-foreground)"></span> อื่น ๆ <span class="pc">8%</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<p class="note">
+  <strong>นี่คือม็อกอัปสแตติก</strong> — ทำจาก HTML/CSS ล้วน ใช้ token ตามที่เสนอในสเปก (สี รัศมี 12px ฟอนต์ Noto Sans Thai + JetBrains Mono สำหรับเลขเคส).
+  เปลี่ยนโหมด Light/Dark ด้านบนเพื่อดูว่า dark mode ไม่ต้องใช้ CSS override แล้ว — เปลี่ยน token เดียวจบ.
+  <br><br>
+  โทเค็นที่ใช้: <code>--primary</code>, <code>--card</code>, <code>--muted</code>, <code>--border</code>, <code>--success</code>/<code>--warning</code>/<code>--destructive</code>.
+  Responsive: ลองย่อหน้าต่างบราวเซอร์ — stat strip เป็น 2 คอลัมน์ที่ ≤1024px และ 1 คอลัมน์ที่ ≤640px; charts สแตก; คิวซ่อนคอลัมน์รองบนมือถือ.
+</p>
+
+<script>
+  // Theme toggle — exactly how the real app will flip the .dark class on <html>.
+  const btnLight = document.getElementById('btn-light');
+  const btnDark  = document.getElementById('btn-dark');
+  function setTheme(t) {
+    document.documentElement.classList.toggle('dark', t === 'dark');
+    btnLight.classList.toggle('active', t === 'light');
+    btnDark.classList.toggle('active', t === 'dark');
+  }
+  btnLight.addEventListener('click', () => setTheme('light'));
+  btnDark.addEventListener('click', () => setTheme('dark'));
+</script>
+
+</body>
+</html>

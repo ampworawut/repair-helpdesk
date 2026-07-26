@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RepairDesk — App Shell & Primitives Preview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  /* Same tokens as the dashboard mockup — single source of truth */
+  :root {
+    --background: #ffffff;
+    --foreground: #0f172a;
+    --card: #ffffff;
+    --card-foreground: #0f172a;
+    --muted: #f1f5f9;
+    --muted-foreground: #64748b;
+    --border: #e2e8f0;
+    --input: #e2e8f0;
+    --ring: #2563eb;
+    --primary: #2563eb;
+    --primary-foreground: #ffffff;
+    --primary-hover: #1d4ed8;
+    --destructive: #f43f5e;
+    --destructive-foreground: #ffffff;
+    --success: #059669;
+    --warning: #f59e0b;
+    --radius: 0.75rem;
+    --shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.05);
+    --shadow-md: 0 4px 12px -2px rgb(15 23 42 / 0.08), 0 2px 4px -2px rgb(15 23 42 / 0.04);
+    --shadow-lg: 0 12px 32px -4px rgb(15 23 42 / 0.12);
+    --sidebar: #ffffff;
+    --sidebar-foreground: #0f172a;
+    --sidebar-accent: #eff6ff;
+    --sidebar-accent-foreground: #1d4ed8;
+  }
+  .dark {
+    --background: #0a0f1d;
+    --foreground: #f8fafc;
+    --card: #111827;
+    --card-foreground: #f8fafc;
+    --muted: #1e293b;
+    --muted-foreground: #94a3b8;
+    --border: #1e293b;
+    --input: #1e293b;
+    --ring: #60a5fa;
+    --primary: #60a5fa;
+    --primary-foreground: #0a0f1d;
+    --primary-hover: #93c5fd;
+    --destructive: #fb7185;
+    --destructive-foreground: #0a0f1d;
+    --success: #34d399;
+    --warning: #fbbf24;
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+    --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.4);
+    --shadow-lg: 0 12px 32px -4px rgb(0 0 0 / 0.5);
+    --sidebar: #0d1424;
+    --sidebar-foreground: #e2e8f0;
+    --sidebar-accent: #1e293b;
+    --sidebar-accent-foreground: #93c5fd;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    font-family: 'Noto Sans Thai', system-ui, sans-serif;
+    background: var(--background);
+    color: var(--foreground);
+    margin: 0;
+    line-height: 1.5;
+  }
+  .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+
+  /* ═══════════════════════════════════════════════════════
+     APP SHELL — sidebar + topbar + content
+     ═══════════════════════════════════════════════════════ */
+  .app {
+    display: grid;
+    grid-template-columns: 260px 1fr;
+    height: 100vh;
+    overflow: hidden;
+  }
+  .sidebar {
+    background: var(--sidebar);
+    color: var(--sidebar-foreground);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 18px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  .brand .logo {
+    width: 36px; height: 36px;
+    border-radius: 10px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    display: grid; place-items: center;
+    font-size: 18px;
+  }
+  .brand .name { font-size: 14px; font-weight: 700; line-height: 1.2; }
+  .brand .sub  { font-size: 11px; color: var(--muted-foreground); }
+
+  .nav { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 2px; }
+  .nav-group { font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted-foreground); padding: 16px 12px 6px; }
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    font-size: 13px;
+    color: var(--sidebar-foreground);
+    cursor: pointer;
+    border: 1px solid transparent;
+  }
+  .nav-item .ic { width: 18px; height: 18px; opacity: .7; flex-shrink: 0; }
+  .nav-item:hover { background: var(--muted); }
+  .nav-item.active {
+    background: var(--sidebar-accent);
+    color: var(--sidebar-accent-foreground);
+    font-weight: 500;
+  }
+  .nav-item.active .ic { opacity: 1; }
+  .nav-item .chev { margin-left: auto; opacity: .5; }
+
+  .sidebar-foot {
+    border-top: 1px solid var(--border);
+    padding: 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .avatar {
+    width: 36px; height: 36px;
+    border-radius: 999px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    display: grid; place-items: center;
+    font-size: 13px; font-weight: 600;
+    flex-shrink: 0;
+  }
+  .sidebar-foot .who { flex: 1; min-width: 0; }
+  .sidebar-foot .nm { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sidebar-foot .rl { font-size: 11px; color: var(--muted-foreground); }
+
+  /* Main */
+  .main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .topbar {
+    height: 60px;
+    background: var(--background);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 20px;
+    flex-shrink: 0;
+  }
+  .crumbs { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted-foreground); }
+  .crumbs .sep { opacity: .5; }
+  .crumbs .cur { color: var(--foreground); font-weight: 500; }
+  .topbar .spacer { flex: 1; }
+  .iconbtn {
+    width: 36px; height: 36px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--background);
+    color: var(--foreground);
+    display: grid; place-items: center;
+    cursor: pointer;
+    position: relative;
+  }
+  .iconbtn:hover { background: var(--muted); }
+  .iconbtn .ping {
+    position: absolute; top: -2px; right: -2px;
+    min-width: 18px; height: 18px;
+    background: var(--destructive);
+    color: white;
+    border-radius: 999px;
+    font-size: 10px; font-weight: 600;
+    display: grid; place-items: center;
+    padding: 0 4px;
+    border: 2px solid var(--background);
+  }
+
+  .content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 24px;
+  }
+  .page-title { font-size: 22px; font-weight: 700; margin: 0 0 4px; }
+  .page-sub { color: var(--muted-foreground); font-size: 13px; margin: 0 0 24px; }
+
+  /* ═══════════════════════════════════════════════════════
+     PRIMITIVES GALLERY
+     ═══════════════════════════════════════════════════════ */
+  .gallery { display: flex; flex-direction: column; gap: 24px; max-width: 980px; }
+
+  .section-label {
+    font-size: 11px; font-weight: 600; letter-spacing: 0.08em;
+    text-transform: uppercase; color: var(--muted-foreground);
+    margin: 0 0 10px;
+  }
+
+  /* Card */
+  .card {
+    background: var(--card);
+    color: var(--card-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+  }
+  .card-header {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .card-header h3 { margin: 0; font-size: 14px; font-weight: 600; }
+  .card-body { padding: 20px; }
+
+  /* Buttons */
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    font: inherit; font-size: 13px; font-weight: 500;
+    border: 1px solid var(--border);
+    background: var(--background);
+    color: var(--foreground);
+    cursor: pointer;
+    transition: background 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+  }
+  .btn:hover { background: var(--muted); }
+  .btn-primary {
+    background: var(--primary); color: var(--primary-foreground);
+    border-color: transparent;
+    box-shadow: var(--shadow-sm);
+  }
+  .btn-primary:hover { background: var(--primary-hover); }
+  .btn-danger {
+    background: var(--destructive); color: var(--destructive-foreground);
+    border-color: transparent;
+  }
+  .btn-ghost { border-color: transparent; background: transparent; }
+  .btn-ghost:hover { background: var(--muted); }
+  .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+
+  /* Badges */
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px; font-weight: 500;
+    border: 1px solid transparent;
+  }
+  .badge.ok      { background: color-mix(in srgb, var(--success) 12%, transparent); color: var(--success); }
+  .badge.warning { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
+  .badge.danger  { background: color-mix(in srgb, var(--destructive) 12%, transparent); color: var(--destructive); }
+  .badge.info    { background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary); }
+  .badge.neutral { background: var(--muted); color: var(--muted-foreground); }
+  .badge .dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+
+  /* Inputs */
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .label { font-size: 12px; font-weight: 500; color: var(--foreground); }
+  .hint  { font-size: 11px; color: var(--muted-foreground); }
+  .input, .select, .textarea {
+    width: 100%;
+    padding: 9px 12px;
+    font: inherit; font-size: 13px;
+    background: var(--background);
+    color: var(--foreground);
+    border: 1px solid var(--input);
+    border-radius: 10px;
+    outline: none;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  .input:focus, .select:focus, .textarea:focus {
+    border-color: var(--ring);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 18%, transparent);
+  }
+  .textarea { min-height: 80px; resize: vertical; font-family: inherit; }
+  .input.error { border-color: var(--destructive); }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
+  /* Table primitive */
+  .table-wrap { overflow-x: auto; }
+  table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.tbl th {
+    text-align: left;
+    padding: 10px 16px;
+    font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+    color: var(--muted-foreground);
+    border-bottom: 1px solid var(--border);
+    background: var(--muted);
+  }
+  table.tbl td {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
+  }
+  table.tbl tr:last-child td { border-bottom: 0; }
+  table.tbl tr:hover td { background: var(--muted); }
+
+  /* Empty state */
+  .empty {
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--muted-foreground);
+  }
+  .empty .em { font-size: 36px; margin-bottom: 12px; }
+  .empty h4 { margin: 0 0 4px; font-size: 14px; color: var(--foreground); font-weight: 600; }
+  .empty p { margin: 0 0 16px; font-size: 13px; }
+
+  /* Mode toggle (for the demo) */
+  .mode-toggle {
+    display: inline-flex;
+    background: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .mode-toggle button {
+    border: 0; background: transparent;
+    color: var(--muted-foreground);
+    padding: 5px 12px;
+    border-radius: 999px;
+    font: inherit; font-size: 12px;
+    cursor: pointer;
+  }
+  .mode-toggle button.active {
+    background: var(--background); color: var(--foreground);
+    box-shadow: var(--shadow-sm);
+  }
+
+  /* Responsive: sidebar collapses on narrow */
+  @media (max-width: 900px) {
+    .app { grid-template-columns: 1fr; }
+    .sidebar { display: none; }
+    .field-row { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div class="app">
+
+  <!-- ───────── Sidebar ───────── -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">🔧</div>
+      <div>
+        <div class="name">RepairDesk</div>
+        <div class="sub">NSTDA Repair Helpdesk</div>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <div class="nav-group">หลัก</div>
+      <div class="nav-item active">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>
+        แดชบอร์ด
+      </div>
+      <div class="nav-item">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>
+        เคสทั้งหมด
+        <span class="badge neutral" style="margin-left:auto;padding:1px 8px;font-size:10px">24</span>
+      </div>
+      <div class="nav-item">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+        แจ้งเคสใหม่
+      </div>
+
+      <div class="nav-group">รายงาน</div>
+      <div class="nav-item">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        รายงาน
+      </div>
+
+      <div class="nav-group">การจัดการ</div>
+      <div class="nav-item">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/></svg>
+        ผู้ใช้
+      </div>
+      <div class="nav-item">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/></svg>
+        ครุภัณฑ์
+      </div>
+      <div class="nav-item">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+        ผู้ให้เช่า
+        <svg class="chev ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+      </div>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="avatar">วค</div>
+      <div class="who">
+        <div class="nm">วรวุฒิ ค.</div>
+        <div class="rl">ผู้ดูแลระบบ</div>
+      </div>
+      <button class="iconbtn" style="width:32px;height:32px" title="ออกจากระบบ">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ───────── Main ───────── -->
+  <div class="main">
+    <header class="topbar">
+      <div class="crumbs">
+        <span>หน้าหลัก</span>
+        <span class="sep">/</span>
+        <span class="cur">แดชบอร์ด</span>
+      </div>
+      <div class="spacer"></div>
+      <div class="mode-toggle" role="tablist">
+        <button id="btn-light" class="active" type="button">☀️</button>
+        <button id="btn-dark" type="button">🌙</button>
+      </div>
+      <button class="iconbtn" title="ธีม">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 00 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
+        <span class="ping">3</span>
+      </button>
+      <button class="iconbtn" title="โปรไฟล์">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      </button>
+    </header>
+
+    <main class="content">
+      <h1 class="page-title">คลังคอมโพเนนต์</h1>
+      <p class="page-sub">ชุด primitive ทั้งหมดที่จะใช้สร้าง UI ทุกหน้า — สร้างครั้งเดียว ใช้ได้ทุกที่ ธีมผ่าน token อัตโนมัติ</p>
+
+      <div class="gallery">
+
+        <!-- Buttons -->
+        <div>
+          <p class="section-label">Button</p>
+          <div class="card"><div class="card-body">
+            <div class="row">
+              <button class="btn btn-primary">+ สร้างเคส</button>
+              <button class="btn">ยกเลิก</button>
+              <button class="btn btn-ghost">ตัวเลือก</button>
+              <button class="btn btn-danger">ลบ</button>
+              <button class="btn btn-primary btn-sm">บันทึก</button>
+              <button class="btn" disabled>Disabled</button>
+            </div>
+          </div></div>
+        </div>
+
+        <!-- Badges -->
+        <div>
+          <p class="section-label">Badge (สถานะ)</p>
+          <div class="card"><div class="card-body">
+            <div class="row">
+              <span class="badge neutral"><span class="dot"></span>รอตอบรับ</span>
+              <span class="badge info"><span class="dot"></span>รับเรื่องแล้ว</span>
+              <span class="badge info"><span class="dot"></span>กำลังดำเนินการ</span>
+              <span class="badge warning"><span class="dot"></span>พักการดำเนินการ</span>
+              <span class="badge ok"><span class="dot"></span>เสร็จสิ้น</span>
+              <span class="badge neutral"><span class="dot"></span>ปิดรายการ</span>
+              <span class="badge danger"><span class="dot"></span>ยกเลิก</span>
+            </div>
+            <div class="row" style="margin-top:12px">
+              <span class="badge danger">เกินกำหนด 2ชม.</span>
+              <span class="badge warning">เหลือ 30นาที</span>
+              <span class="badge ok">ผ่าน SLA</span>
+            </div>
+          </div></div>
+        </div>
+
+        <!-- Inputs -->
+        <div>
+          <p class="section-label">Input / Select / Textarea</p>
+          <div class="card"><div class="card-body">
+            <div class="field-row">
+              <div class="field">
+                <label class="label">หัวข้อเคส</label>
+                <input class="input" placeholder="เช่น จอฟ้า เครื่องค้าง" value="จอฟ้า เครื่องค้างบ่อย">
+              </div>
+              <div class="field">
+                <label class="label">ความเร่งด่วน</label>
+                <select class="select">
+                  <option>ปกติ</option>
+                  <option>ด่วนมาก</option>
+                </select>
+              </div>
+            </div>
+            <div class="field" style="margin-top:14px">
+              <label class="label">รายละเอียด</label>
+              <textarea class="textarea" placeholder="อธิบายอาการ...">เครื่องค้างบ่อย จอฟ้าทุกวัน ต้องรีสตาร์ท</textarea>
+              <span class="hint">อธิบายอาการให้ละเอียดเพื่อช่วยให้จัดหมวดหมู่ได้ถูกต้อง</span>
+            </div>
+            <div class="field" style="margin-top:14px; max-width:300px">
+              <label class="label">รหัสเครื่อง</label>
+              <input class="input error" value="INVALID-CODE">
+              <span class="hint" style="color:var(--destructive)">ไม่พบรหัสเครื่องนี้ในระบบ</span>
+            </div>
+          </div></div>
+        </div>
+
+        <!-- Table -->
+        <div>
+          <p class="section-label">Table</p>
+          <div class="card">
+            <div class="card-header">
+              <h3>เคสล่าสุด</h3>
+              <button class="btn btn-sm">ดูทั้งหมด</button>
+            </div>
+            <div class="table-wrap">
+              <table class="tbl">
+                <thead><tr>
+                  <th>เลขเคส</th><th>หัวข้อ</th><th>หมวดหมู่</th><th>สถานะ</th><th>SLA</th>
+                </tr></thead>
+                <tbody>
+                  <tr>
+                    <td class="mono">REP-26-0042</td>
+                    <td>จอฟ้า เครื่องค้าง</td>
+                    <td>Hardware</td>
+                    <td><span class="badge info">กำลังดำเนินการ</span></td>
+                    <td><span class="badge danger">เกิน 2ชม.</span></td>
+                  </tr>
+                  <tr>
+                    <td class="mono">REP-26-0045</td>
+                    <td>เน็ตไม่ได้ อาคาร INC2</td>
+                    <td>Network</td>
+                    <td><span class="badge neutral">รอตอบรับ</span></td>
+                    <td><span class="badge warning">เหลือ 30นาที</span></td>
+                  </tr>
+                  <tr>
+                    <td class="mono">REP-26-0047</td>
+                    <td>คีย์บอร์ดพิมพ์ไม่ตรง</td>
+                    <td>Hardware</td>
+                    <td><span class="badge info">รับเรื่องแล้ว</span></td>
+                    <td><span class="badge ok">ผ่าน SLA</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Empty state -->
+        <div>
+          <p class="section-label">Empty state</p>
+          <div class="card"><div class="empty">
+            <div class="em">📭</div>
+            <h4>ยังไม่มีเคสในระบบ</h4>
+            <p>เมื่อมีการแจ้งซ่อมเข้ามา เคสจะปรากฏที่นี่</p>
+            <button class="btn btn-primary">+ แจ้งเคสใหม่</button>
+          </div></div>
+        </div>
+
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+  const btnLight = document.getElementById('btn-light');
+  const btnDark  = document.getElementById('btn-dark');
+  function setTheme(t) {
+    document.documentElement.classList.toggle('dark', t === 'dark');
+    btnLight.classList.toggle('active', t === 'light');
+    btnDark.classList.toggle('active', t === 'dark');
+  }
+  btnLight.addEventListener('click', () => setTheme('light'));
+  btnDark.addEventListener('click', () => setTheme('dark'));
+</script>
+</body>
+</html>
