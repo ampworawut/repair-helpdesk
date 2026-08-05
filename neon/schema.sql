@@ -93,6 +93,21 @@ CREATE TABLE IF NOT EXISTS case_number_seq (
   last_number INTEGER NOT NULL DEFAULT 0
 );
 
+-- ============ users (Auth.js identity store) ============
+-- Holds the credentials identity only: email + bcrypt password hash.
+-- App-level fields (display_name, role, vendor_id, ...) live in
+-- user_profiles, whose id REFERENCES users(id) ON DELETE CASCADE so deleting
+-- a user removes their profile automatically.
+CREATE TABLE IF NOT EXISTS users (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  email           TEXT NOT NULL UNIQUE,
+  password_hash   TEXT NOT NULL,
+  email_verified  TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+
 -- ============ holidays ============
 CREATE TABLE IF NOT EXISTS holidays (
   id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -164,9 +179,10 @@ CREATE TRIGGER trg_locations_updated BEFORE UPDATE ON locations
   FOR EACH ROW EXECUTE FUNCTION update_timestamp();
 
 -- ============ user_profiles ============
--- id is the Auth.js user id (was auth.users(id) under Supabase).
+-- id is the Auth.js user id (was auth.users(id) under Supabase). The FK to
+-- users(id) ON DELETE CASCADE means deleting an auth user removes the profile.
 CREATE TABLE IF NOT EXISTS user_profiles (
-  id                UUID PRIMARY KEY,
+  id                UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   display_name      TEXT NOT NULL,
   role              TEXT NOT NULL DEFAULT 'helpdesk'
                       CHECK (role IN ('admin','supervisor','helpdesk','vendor_staff')),
