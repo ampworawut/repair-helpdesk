@@ -91,14 +91,25 @@ BEGIN
   FROM vendor_groups vg
   WHERE vg.id = v_vendor_group;
 
-  v_line_enabled := COALESCE(
-    (v_cfg ->> p_event)::BOOLEAN,
-    TRUE  -- default-on when key absent, matching DEFAULT_LINE_NOTIFY_CONFIG
-  );
+  -- An event is LINE-enabled only when the config explicitly says so.
+  --   - config IS NULL  -> use the documented default-on set (matches the
+  --     column default in 003, so a freshly-provisioned group still notifies).
+  --   - config present but key absent  -> OFF (an admin who configured this
+  --     group chose which events to keep; absence means opt-out).
+  -- The previous logic defaulted absent keys to TRUE, which silently kept
+  -- notifications on after an admin edited the config (test failure).
+  IF v_cfg IS NULL THEN
+    v_line_enabled := p_event IN (
+      'case_created','case_assigned','case_resolved','case_closed',
+      'sla_warning','sla_breached','confirmation_requested'
+    );
+  ELSE
+    v_line_enabled := COALESCE((v_cfg ->> p_event)::BOOLEAN, FALSE);
+  END IF;
 
   IF v_line_group IS NOT NULL AND v_line_enabled THEN
-    -- App URL resolved at drain time (env may differ between deploys).
-    -- Stored as a placeholder; the worker substitutes NEXT_PUBLIC_APP_URL.
+    -- Caller metadata (e.g. {reason:'no_available_technician'}) is merged in
+    -- so the drain worker can branch on it. jsonb || : right side wins.
     INSERT INTO notification_outbox (case_id, event, channel, payload)
     VALUES (
       p_case_id, p_event, 'line',
@@ -109,7 +120,7 @@ BEGIN
         'priority',      v_case.priority,
         'asset_code',    v_case.asset_code,
         'vendor_group_id', v_vendor_group
-      )
+      ) || COALESCE(p_metadata, '{}'::jsonb)
     );
     v_inserted := v_inserted + 1;
   END IF;
@@ -133,7 +144,7 @@ BEGIN
           'title',             v_case.title,
           'priority',          v_case.priority,
           'asset_code',        v_case.asset_code
-        )
+        ) || COALESCE(p_metadata, '{}'::jsonb)
       );
       v_inserted := v_inserted + 1;
     END IF;
