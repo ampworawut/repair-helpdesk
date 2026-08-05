@@ -2,8 +2,12 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import type { UserRole } from '@/types'
 
-// Paths that don't require auth
-const PUBLIC_PATHS = ['/login', '/auth/callback', '/api/line/webhook', '/api/notify']
+// Paths that don't require a Supabase session.
+//   /api/cron/*  — authenticated by a CRON_SECRET bearer token inside each
+//                  route (see app/api/cron/*/route.ts), NOT by a session.
+//                  Previously these were redirected to /login by middleware,
+//                  which silently broke the SLA-escalation cron entirely.
+const PUBLIC_PATHS = ['/login', '/auth/callback', '/api/line/webhook', '/api/notify', '/api/cron']
 
 // Admin-only paths
 const ADMIN_PATHS = ['/admin']
