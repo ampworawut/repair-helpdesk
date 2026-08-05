@@ -201,6 +201,27 @@ export interface Notification {
   created_at: string;
 }
 
+// ── Notification outbox (migration 028) ───────────────────────────────
+
+export type NotificationChannel = 'line' | 'email';
+
+export type NotificationOutboxStatus = 'pending' | 'sent' | 'failed' | 'dead';
+
+export interface NotificationOutbox {
+  id: string;
+  case_id: string | null;
+  event: LineNotifyEvent;
+  channel: NotificationChannel;
+  payload: Record<string, unknown>;
+  status: NotificationOutboxStatus;
+  attempts: number;
+  max_attempts: number;
+  last_error: string | null;
+  next_attempt_at: string;
+  created_at: string;
+  sent_at: string | null;
+}
+
 // ── New v2.2 tables ──────────────────────────────────────────────────
 
 export interface VendorStaffSkill {

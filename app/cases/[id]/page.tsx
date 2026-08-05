@@ -378,8 +378,14 @@ export default function CaseDetailPage() {
       })
     }
 
-    // LINE notification
+    // Queue notifications through the transactional outbox (migration 029).
+    // One RPC enqueues both LINE + email rows, gated by each channel's config.
+    // This replaces the previous fire-and-forget fetch() calls that were
+    // silently lost if the tab closed or the network dropped (bug #4) and
+    // closes the missing-event gaps: 'responded' now notifies (bug #3) and
+    // the LINE/email event map lives in one place (record_case_event, bug #9).
     const statusToEvent: Record<string, string> = {
+      responded: 'case_assigned',     // first response = acknowledged/assigned
       in_progress: 'case_in_progress',
       on_hold: 'case_on_hold',
       resolved: 'case_resolved',
@@ -388,31 +394,12 @@ export default function CaseDetailPage() {
     }
     const event = statusToEvent[newStatus]
     if (event) {
-      fetch('/api/notify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ caseId: c.id, event }),
-      }).catch(() => {})
-    }
-
-    // Email notification
-    const emailEvents: Record<string, string> = {
-      responded: 'notify_on_assign',
-      in_progress: 'notify_on_assign',
-      resolved: 'notify_on_resolve',
-      closed: 'notify_on_close',
-    }
-    const emailEvent = emailEvents[newStatus]
-    if (emailEvent) {
-      fetch('/api/email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: (c.created_by_profile as any)?.email || '',
-          subject: `RepairDesk: ${STATUS_LABELS[newStatus]} — ${c.case_no}`,
-          text: `เคส ${c.case_no}: ${c.title}\nสถานะ: ${STATUS_LABELS[newStatus]}\n\nดูรายละเอียด: ${window.location.origin}/cases/${c.id}`,
-        }),
-      }).catch(() => {})
+      await supabase.rpc('record_case_event', {
+        p_case_id: c.id,
+        p_event: event,
+        p_actor_id: userId,
+        p_metadata: { status: newStatus },
+      })
     }
 
     loadData()
@@ -507,6 +494,14 @@ export default function CaseDetailPage() {
       case_id: c.id, user_id: profile!.id,
       action: 'technician_assigned', new_value: userId,
       metadata: { assigned_to: userId },
+    })
+    // Queue case_assigned via the outbox (bug #11: previously no notification
+    // fired on manual assignment, so the technician was never alerted).
+    await supabase.rpc('record_case_event', {
+      p_case_id: c.id,
+      p_event: 'case_assigned',
+      p_actor_id: profile!.id,
+      p_metadata: { assigned_to: userId, manual: true },
     })
     loadData()
   }

@@ -164,12 +164,16 @@ export default function NewCasePage() {
         metadata: { content: 'สร้างเคส' },
       })
 
-      // Notify LINE group (fire-and-forget)
-      fetch('/api/notify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ caseId, event: 'case_created' }),
-      }).catch(() => {})
+      // Queue case_created via the transactional outbox (migration 029).
+      // Replaces the prior fire-and-forget fetch() that was silently lost on
+      // tab close / network drop. The auto-assign trigger (also 029) handles
+      // case_assigned separately if the vendor has auto_assign_enabled.
+      await supabase.rpc('record_case_event', {
+        p_case_id: caseId,
+        p_event: 'case_created',
+        p_actor_id: profile.id,
+        p_metadata: null,
+      })
 
       // 4. Update asset status to 'under_repair'
       if (selectedAsset?.id) {

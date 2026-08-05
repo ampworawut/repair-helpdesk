@@ -242,21 +242,22 @@ export default function BatchCasePage() {
           metadata: { content: 'สร้างเคส (แบบกลุ่ม)' },
         })
 
+        // Queue case_created via the transactional outbox (migration 029).
+        // Per-case enqueue (rather than one bulk message) so each case's
+        // notification is durable and the auto-assign trigger can fire.
+        await supabase.rpc('record_case_event', {
+          p_case_id: caseId,
+          p_event: 'case_created',
+          p_actor_id: profile.id,
+          p_metadata: { batch: true },
+        })
+
         // Update asset status
         await supabase.from('assets').update({ status: 'under_repair' }).eq('id', item.asset.id)
       } catch (err: any) {
         failCount++
         errors.push(`${item.asset.asset_code}: ${err.message || 'ไม่สามารถสร้างเคสได้'}`)
       }
-    }
-
-    // Send combined LINE notification for all created cases
-    if (createdIds.length > 0) {
-      fetch('/api/notify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ caseIds: createdIds, event: 'case_created_bulk' }),
-      }).catch(() => {})
     }
 
     setSubmitResults({ success: successCount, failed: failCount, errors, createdIds })

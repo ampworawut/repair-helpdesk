@@ -3,6 +3,7 @@ import { validateSignature, downloadLineImage, getVendorGroupByLineId, pushToGro
 import { createClient } from '@/lib/supabase-server';
 import { compressImageServer } from '@/lib/compress-server';
 import { uploadToS3 } from '@/lib/s3';
+import { STATUS_LABELS, PRIORITY_LABELS, type CasePriority } from '@/types';
 
 // Types for webhook event (matching LINE API shape)
 interface LineEvent {
@@ -109,20 +110,11 @@ async function handleTextMessage(
       .single();
 
     if (caseData) {
-      const statusThai: Record<string, string> = {
-        pending: 'รอตอบรับ',
-        responded: 'รับเรื่องแล้ว',
-        in_progress: 'ช่างเข้าดำเนินการ',
-        on_hold: 'พักการดำเนินการ',
-        resolved: 'ดำเนินการเสร็จสิ้น',
-        closed: 'ปิดรายการ',
-        cancelled: 'ยกเลิก',
-      };
       const reply = [
         `📋 เคส: ${caseData.case_no}`,
         `📝 ${caseData.title}`,
-        `📊 สถานะ: ${statusThai[caseData.status] || caseData.status}`,
-        `⚡ ความเร่งด่วน: ${caseData.priority}`,
+        `📊 สถานะ: ${STATUS_LABELS[caseData.status as keyof typeof STATUS_LABELS] || caseData.status}`,
+        `⚡ ความเร่งด่วน: ${PRIORITY_LABELS[caseData.priority as CasePriority] || caseData.priority}`,
       ].join('\n');
       await pushToGroup(lineGroupId, reply);
     } else {
@@ -200,40 +192,28 @@ async function handleImageMessage(event: LineEvent, vendorGroupId: string) {
 
   const supabase = createClient(true);
 
-  // Find the most recent case that's not closed/cancelled for THIS vendor group
+  // Find the most recent open case belonging to THIS vendor group.
+  // The vendor-group filter MUST be inside the query (not checked after) —
+  // otherwise the globally most-recent open case is returned and then
+  // rejected when it happens to belong to a different group, silently
+  // dropping the photo (bug #2). We scope via asset → vendor → group_id.
   const { data: recentCase } = await supabase
     .from('repair_cases')
-    .select('id, case_no, asset_id')
+    .select(`
+      id, case_no, asset_id,
+      asset:asset_id ( vendor:vendor_id ( group_id ) )
+    `)
     .not('status', 'in', '(closed,cancelled)')
     .order('created_at', { ascending: false })
     .limit(1)
+    // Only cases whose asset's vendor belongs to this vendor group.
+    // PostgREST resolves the dotted path against the select join above.
+    .eq('asset.vendor.group_id', vendorGroupId)
     .single();
 
   if (!recentCase) {
-    await pushToGroup(event.source.groupId, '❌ ไม่พบเคสที่เปิดอยู่เพื่อแนบรูป');
+    await pushToGroup(event.source.groupId, '❌ ไม่พบเคสที่เปิดอยู่ของกลุ่มนี้เพื่อแนบรูป');
     return;
-  }
-
-  // Verify the case belongs to this vendor group
-  if (recentCase.asset_id) {
-    const { data: assetData } = await supabase
-      .from('assets')
-      .select('vendor_id')
-      .eq('id', recentCase.asset_id)
-      .single();
-
-    if (assetData) {
-      const { data: vendorData } = await supabase
-        .from('vendors')
-        .select('group_id')
-        .eq('id', (assetData as any).vendor_id)
-        .single();
-
-      if (!vendorData || (vendorData as any).group_id !== vendorGroupId) {
-        await pushToGroup(event.source.groupId, '❌ ไม่พบเคสที่เปิดอยู่ของกลุ่มนี้เพื่อแนบรูป');
-        return;
-      }
-    }
   }
 
   // Compress image before upload to S3

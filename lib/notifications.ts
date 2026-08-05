@@ -1,7 +1,7 @@
 import { createClient } from '@/lib/supabase-server';
 import { pushToGroup } from '@/lib/line';
 import { DEFAULT_LINE_NOTIFY_CONFIG } from '@/lib/notify-config';
-import { LineNotifyEvent, LineNotifyConfig } from '@/types';
+import { LineNotifyEvent, LineNotifyConfig, PRIORITY_LABELS, type CasePriority } from '@/types';
 
 async function isEventEnabled(
   vendorGroupId: string,
@@ -48,6 +48,7 @@ function buildFlexMessage(
   };
 
   const priorityColor = priority === 'critical' ? '#EF4444' : '#6B7280';
+  const priorityLabel = PRIORITY_LABELS[priority as CasePriority] || priority;
 
   return {
     type: 'flex',
@@ -65,7 +66,7 @@ function buildFlexMessage(
         contents: [
           { type: 'text', text: `📋 ${caseNo}`, weight: 'bold', size: 'sm', color: '#2563EB' },
           { type: 'text', text: title, wrap: true, size: 'sm', color: '#374151' },
-          { type: 'text', text: `${priority === 'critical' ? '🔴' : '🟢'} ${priority}`, size: 'xs', color: priorityColor },
+          { type: 'text', text: `${priority === 'critical' ? '🔴' : '🟢'} ${priorityLabel}`, size: 'xs', color: priorityColor },
           ...(assetCode ? [{ type: 'text', text: `💻 ${assetCode}`, size: 'xs', color: '#6B7280' } as any] : []),
         ],
       },
@@ -82,7 +83,10 @@ function buildFlexMessage(
   };
 }
 
-function buildMessage(
+// Exported so the outbox drain worker (app/api/cron/notify-drain) can rebuild
+// the exact same message text from a stored payload, without re-querying the
+// case. Kept in sync with buildFlexMessage above.
+export function buildMessage(
   event: LineNotifyEvent,
   caseNo: string,
   title: string,
@@ -107,10 +111,11 @@ function buildMessage(
   };
 
   const priorityEmoji: Record<string, string> = { low: '🟢', critical: '🔴' };
+  const priorityLabel = PRIORITY_LABELS[priority as CasePriority] || priority;
 
   let msg = `${emoji[event] || ''} ${label[event] || event}\n\n`;
   msg += `📋 เคส: ${caseNo}\n📝 ${title}\n`;
-  msg += `${priorityEmoji[priority] || ''} ความเร่งด่วน: ${priority}\n`;
+  msg += `${priorityEmoji[priority] || ''} ความเร่งด่วน: ${priorityLabel}\n`;
   if (assetCode) msg += `💻 อุปกรณ์: ${assetCode}\n`;
   if (detailUrl) msg += `\n🔗 ดูรายละเอียด: ${detailUrl}\n`;
   return msg;
@@ -146,7 +151,7 @@ export async function notifyCaseEvent(
     const lineGroupId = await getLineGroupId(vendor.group_id);
     if (!lineGroupId) return { sent: false, reason: 'No LINE group configured' };
 
-    const appUrl = process.env.NEXT_APP_URL || 'https://repair-helpdesk.vercel.app';
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://repair-helpdesk.vercel.app';
     const message = buildMessage(
       event, caseData.case_no, caseData.title, caseData.priority,
       (caseData.asset as any)?.asset_code, `${appUrl}/cases/${caseId}`
@@ -206,7 +211,7 @@ export async function notifyBulkCaseCreated(
 
     if (groupMap.size === 0) return { sent: false, reason: 'No LINE groups to notify' };
 
-    const appUrl = process.env.NEXT_APP_URL || 'https://repair-helpdesk.vercel.app';
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://repair-helpdesk.vercel.app';
     let allSent = true;
 
     for (const [, group] of groupMap) {
@@ -214,11 +219,10 @@ export async function notifyBulkCaseCreated(
       let msg = `🆕 แจ้งซ่อมใหม่ ${count} รายการ\n\n`;
 
       for (const c of group.cases) {
-        const priorityEmoji: Record<string, string> = {
-          low: '🟢', medium: '🟡', high: '🟠', critical: '🔴'
-        };
+        const priorityEmoji: Record<string, string> = { low: '🟢', critical: '🔴' };
+        const priorityLabel = PRIORITY_LABELS[c.priority as CasePriority] || c.priority;
         msg += `📋 ${c.case_no} — ${c.title}\n`;
-        msg += `   ${priorityEmoji[c.priority] || ''} ${c.priority}`;
+        msg += `   ${priorityEmoji[c.priority] || ''} ${priorityLabel}`;
         if ((c.asset as any)?.asset_code) msg += ` | 💻 ${(c.asset as any).asset_code}`;
         msg += `\n   🔗 ${appUrl}/cases/${c.id}\n\n`;
       }
