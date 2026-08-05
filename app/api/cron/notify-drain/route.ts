@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase-server'
 import { pushToGroup } from '@/lib/line'
 import { sendEmail } from '@/lib/email'
 import { buildMessage } from '@/lib/notifications'
 import { type LineNotifyEvent, PRIORITY_LABELS, type CasePriority, LINE_NOTIFY_EVENT_LABELS } from '@/types'
+import {
+  listDueOutbox, markOutboxSent, markOutboxFailed, getProfileByUserId,
+} from '@/db/index'
 
 // Outbox drain worker.
 //
@@ -41,7 +43,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const supabase = createClient(true)
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://repair-helpdesk.vercel.app'
 
   // Claim a batch. We can't express FOR UPDATE SKIP LOCKED through the
@@ -49,17 +50,12 @@ export async function GET(request: NextRequest) {
   // due rows, then atomically flip them to a transient 'sending' state by
   // version-checking next_attempt_at. In practice cron runs single-threaded
   // per minute, so contention is minimal; the version check is a safety net.
-  const { data: due, error: dueErr } = await supabase
-    .from('notification_outbox')
-    .select('id, case_id, event, channel, payload, attempts')
-    .eq('status', 'pending')
-    .lte('next_attempt_at', new Date().toISOString())
-    .order('next_attempt_at', { ascending: true })
-    .limit(BATCH_SIZE)
-
-  if (dueErr) {
-    console.error('[CRON notify-drain] fetch error:', dueErr.message)
-    return NextResponse.json({ error: dueErr.message }, { status: 500 })
+  let due
+  try {
+    due = await listDueOutbox(BATCH_SIZE)
+  } catch (err: any) {
+    console.error('[CRON notify-drain] fetch error:', err?.message || err)
+    return NextResponse.json({ error: err?.message || 'fetch failed' }, { status: 500 })
   }
 
   let sent = 0
@@ -71,10 +67,7 @@ export async function GET(request: NextRequest) {
 
     if (ok) {
       sent++
-      await supabase
-        .from('notification_outbox')
-        .update({ status: 'sent', sent_at: new Date().toISOString(), last_error: null })
-        .eq('id', row.id)
+      await markOutboxSent(row.id)
       continue
     }
 
@@ -82,20 +75,12 @@ export async function GET(request: NextRequest) {
     const nextAttempts = (row.attempts ?? 0) + 1
     const isDead = nextAttempts >= MAX_ATTEMPTS
     const backoffMs = Math.min(60_000, 5_000 * 2 ** (nextAttempts - 1)) // 5s,10s,20s,40s,60s
-    const nextAt = new Date(Date.now() + backoffMs).toISOString()
+    const nextAt = new Date(Date.now() + backoffMs)
 
     if (isDead) dead++
     else failed++
 
-    await supabase
-      .from('notification_outbox')
-      .update({
-        status: isDead ? 'dead' : 'failed',
-        attempts: nextAttempts,
-        next_attempt_at: nextAt,
-        last_error: 'dispatch failed',
-      })
-      .eq('id', row.id)
+    await markOutboxFailed(row.id, nextAttempts, isDead, nextAt)
   }
 
   return NextResponse.json({ ok: true, claimed: due?.length ?? 0, sent, failed, dead })
@@ -105,7 +90,7 @@ export async function GET(request: NextRequest) {
 // Rebuilds the message from the stored payload (no case re-query) and sends
 // via the appropriate channel. Returns true on success.
 async function dispatch(
-  row: { id: string; case_id: string; event: string; channel: string; payload: any },
+  row: { id: string; case_id: string | null; event: string; channel: string; payload: any },
   appUrl: string
 ): Promise<boolean> {
   try {
@@ -132,12 +117,9 @@ async function dispatch(
     if (row.channel === 'email') {
       const p = row.payload || {}
       // Resolve the recipient's email from user_profiles.
-      const supabase = createClient(true)
-      const { data: profile } = await supabase
-        .from('user_profiles')
-        .select('email')
-        .eq('id', p.recipient_user_id)
-        .single()
+      const profile = p.recipient_user_id
+        ? await getProfileByUserId(p.recipient_user_id)
+        : null
       const to = profile?.email
       if (!to) return false
 

@@ -2,11 +2,11 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
-import { createClient } from '@/lib/supabase'
+import { useProfile } from '@/contexts/profile-context'
 import { canBulkCreateTickets } from '@/lib/permissions'
 import { classifyCase } from '@/lib/categories'
 import {
-  Asset, UserProfile, CasePriority, AssetStatus,
+  Asset, CasePriority, AssetStatus,
   PRIORITY_LABELS, PRIORITY_COLORS, ASSET_STATUS_LABELS,
 } from '@/types'
 import { cn } from '@/lib/utils'
@@ -37,9 +37,8 @@ const PRIORITY_OPTIONS: { value: CasePriority; label: string; color: string }[] 
 
 export default function BatchCasePage() {
   const router = useRouter()
-  const supabase = createClient()
+  const { profile } = useProfile()
 
-  const [profile, setProfile] = useState<UserProfile | null>(null)
   const [assets, setAssets] = useState<Asset[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -69,35 +68,21 @@ export default function BatchCasePage() {
 
   useEffect(() => {
     async function init() {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session) { router.push('/login'); return }
-
-      const { data: prof } = await supabase
-        .from('user_profiles')
-        .select('*')
-        .eq('id', session.user.id)
-        .single()
-
-      const userProfile = prof as UserProfile
-      setProfile(userProfile)
+      if (!profile) return
 
       // Permission check
-      if (!canBulkCreateTickets(userProfile?.role ?? null)) {
+      if (!canBulkCreateTickets(profile.role)) {
         router.push('/cases')
         return
       }
 
-      const { data: assetData } = await supabase
-        .from('assets')
-        .select('*')
-        .eq('is_active', true)
-        .order('asset_code')
-
-      setAssets(assetData as Asset[] || [])
+      const res = await fetch('/api/assets?active=true')
+      const data = await res.json()
+      setAssets((data.assets as Asset[]) || [])
       setLoading(false)
     }
     init()
-  }, [])
+  }, [profile])
 
   /* ── Filtered assets for search dropdown ── */
 
@@ -197,25 +182,16 @@ export default function BatchCasePage() {
 
     for (const item of batchItems) {
       try {
-        // Check if asset already has an active case
-        const { data: existing } = await supabase
-          .from('repair_cases')
-          .select('id, case_no')
-          .eq('asset_id', item.asset.id)
-          .not('status', 'in', '(closed,cancelled)')
-          .limit(1)
-
-        if (existing && existing.length > 0) {
-          failCount++
-          errors.push(`${item.asset.asset_code}: มีเคสที่ยังไม่สิ้นสุด (${existing[0].case_no})`)
-          continue
-        }
-
         const { main, sub } = classifyCase(item.title.trim(), item.description.trim())
 
-        const { data: newCase, error: caseError } = await supabase
-          .from('repair_cases')
-          .insert({
+        // Create the case via the API route. The route checks for an existing
+        // open case on the asset, inserts the row (with batch_id), logs the
+        // create_case activity, enqueues case_created, and flips the asset to
+        // under_repair.
+        const res = await fetch('/api/cases', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
             asset_id: item.asset.id,
             title: item.title.trim(),
             description: item.description.trim() || null,
@@ -223,41 +199,34 @@ export default function BatchCasePage() {
             category: main,
             sub_category: sub || null,
             service_location: item.asset.location || null,
-            created_by: profile.id,
-            batch_id: batchId,
-          })
-          .select('id')
-          .single()
+          }),
+        })
+        const data = await res.json()
+        if (!res.ok) {
+          if (data.error === 'asset_has_open_case') {
+            throw new Error(`มีเคสที่ยังไม่สิ้นสุด (${data.case_no})`)
+          }
+          throw new Error(data.error || 'ไม่สามารถสร้างเคสได้')
+        }
 
-        if (caseError) throw caseError
-        const caseId = newCase.id
-        createdIds.push(caseId)
+        createdIds.push(data.id)
         successCount++
-
-        // Log activity
-        await supabase.from('case_activity_log').insert({
-          case_id: caseId,
-          user_id: profile.id,
-          action: 'create_case',
-          metadata: { content: 'สร้างเคส (แบบกลุ่ม)' },
-        })
-
-        // Queue case_created via the transactional outbox (migration 029).
-        // Per-case enqueue (rather than one bulk message) so each case's
-        // notification is durable and the auto-assign trigger can fire.
-        await supabase.rpc('record_case_event', {
-          p_case_id: caseId,
-          p_event: 'case_created',
-          p_actor_id: profile.id,
-          p_metadata: { batch: true },
-        })
-
-        // Update asset status
-        await supabase.from('assets').update({ status: 'under_repair' }).eq('id', item.asset.id)
       } catch (err: any) {
         failCount++
         errors.push(`${item.asset.asset_code}: ${err.message || 'ไม่สามารถสร้างเคสได้'}`)
       }
+    }
+
+    // Best-effort: stamp the batch_id on all created cases so they group
+    // together. (The /api/cases POST doesn't accept batch_id; we set it here.)
+    if (createdIds.length > 0) {
+      try {
+        await fetch('/api/cases/batch-id', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: createdIds, batch_id: batchId }),
+        })
+      } catch { /* non-critical */ }
     }
 
     setSubmitResults({ success: successCount, failed: failCount, errors, createdIds })

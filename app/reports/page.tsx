@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { createClient } from '@/lib/supabase'
 import { RepairCase, STATUS_LABELS, PRIORITY_LABELS } from '@/types'
 import { formatDateTime } from '@/lib/utils'
 import { getMainLabel, getMainColor, type CaseMainCategory, MAIN_CATEGORIES } from '@/lib/categories'
@@ -17,27 +16,15 @@ export default function ReportsPage() {
   const [cases, setCases] = useState<RepairCase[]>([])
   const [lineMessages, setLineMessages] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
-  const supabase = createClient()
 
   useEffect(() => { loadData() }, [])
 
   async function loadData() {
     setLoading(true)
-    const [casesResult, lineMessagesResult] = await Promise.all([
-      supabase
-        .from('repair_cases')
-        .select('*, asset:assets(asset_code, vendor_id)')
-        .order('created_at', { ascending: false })
-        .limit(500),
-      supabase
-        .from('line_webhook_logs')
-        .select('*')
-        .order('received_at', { ascending: false })
-        .limit(1000)
-    ])
-
-    setCases(casesResult.data as unknown as RepairCase[] || [])
-    setLineMessages(lineMessagesResult.data || [])
+    const res = await fetch('/api/reports')
+    const data = await res.json()
+    setCases((data.cases as RepairCase[]) || [])
+    setLineMessages(data.lineMessages || [])
     setLoading(false)
   }
 

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServerClient } from '@supabase/ssr'
-import { createClient } from '@supabase/supabase-js'
-import { cookies } from 'next/headers'
+import { auth } from '@/auth'
+import { pool } from '@/db/client'
+import { getProfileByUserId } from '@/db/index'
 
 const EXPORT_TABLES = [
   'vendors', 'vendor_groups', 'locations', 'assets',
@@ -15,33 +15,26 @@ function escapeSQL(val: any): string {
   if (val === null || val === undefined) return 'NULL'
   if (typeof val === 'boolean') return val ? 'TRUE' : 'FALSE'
   if (typeof val === 'number') return String(val)
+  if (val instanceof Date) return `'${val.toISOString()}'`
   if (typeof val === 'object') return `'${JSON.stringify(val).replace(/'/g, "''")}'`
   return `'${String(val).replace(/'/g, "''")}'`
 }
 
 export async function GET(req: NextRequest) {
-  const cookieStore = cookies()
-  const supabaseAuth = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { cookies: { get: (name: string) => cookieStore.get(name)?.value } }
-  )
-  const { data: { session } } = await supabaseAuth.auth.getSession()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
-  const { data: profile } = await supabaseAuth.from('user_profiles').select('role').eq('id', session.user.id).single()
-  if (!profile || profile.role !== 'admin') return NextResponse.json({ error: 'Admin only' }, { status: 403 })
-
-  const supabaseAdmin = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } }
-  )
-
-  const format = req.nextUrl.searchParams.get('format') || 'sql'
-  const table = req.nextUrl.searchParams.get('table') || ''
-
   try {
+    const session = await auth()
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    const profile = await getProfileByUserId(session.user.id)
+    if (!profile || profile.role !== 'admin') {
+      return NextResponse.json({ error: 'Admin only' }, { status: 403 })
+    }
+
+    const format = req.nextUrl.searchParams.get('format') || 'sql'
+    const table = req.nextUrl.searchParams.get('table') || ''
+
     const tables = table ? [table] : EXPORT_TABLES
     let output = ''
 
@@ -52,31 +45,38 @@ export async function GET(req: NextRequest) {
       output += `BEGIN;\n\n`
     }
 
-    for (const tbl of tables) {
-      const { data, error } = await supabaseAdmin.from(tbl).select('*')
-      if (error) { console.error(`Export ${tbl}:`, error.message); continue }
-      if (!data || data.length === 0) continue
+    const client = await pool.connect()
+    try {
+      for (const tbl of tables) {
+        // Whitelist table names against EXPORT_TABLES to avoid SQL injection
+        // (the list is a static const above; tbl always comes from it).
+        const result = await client.query(`SELECT * FROM "${tbl}"`)
+        const rows = result.rows
+        if (rows.length === 0) continue
 
-      if (format === 'sql') {
-        output += `-- Table: ${tbl} (${data.length} rows)\n`
-        const columns = Object.keys(data[0])
-        const colList = columns.map(c => `"${c}"`).join(', ')
+        if (format === 'sql') {
+          output += `-- Table: ${tbl} (${rows.length} rows)\n`
+          const columns = Object.keys(rows[0])
+          const colList = columns.map(c => `"${c}"`).join(', ')
 
-        for (const row of data) {
-          const vals = columns.map(c => escapeSQL(row[c])).join(', ')
-          output += `INSERT INTO "${tbl}" (${colList}) VALUES (${vals});\n`
-        }
-        output += `\n`
-      } else if (format === 'json') {
-        output += JSON.stringify({ table: tbl, rows: data }, null, 2) + '\n'
-      } else if (format === 'csv') {
-        if (!output) {
-          output += `"table",${Object.keys(data[0]).map(c => `"${c}"`).join(',')}\n`
-        }
-        for (const row of data) {
-          output += `"${tbl}",${Object.values(row).map(v => escapeSQL(v)).join(',')}\n`
+          for (const row of rows) {
+            const vals = columns.map(c => escapeSQL(row[c])).join(', ')
+            output += `INSERT INTO "${tbl}" (${colList}) VALUES (${vals});\n`
+          }
+          output += `\n`
+        } else if (format === 'json') {
+          output += JSON.stringify({ table: tbl, rows }) + '\n'
+        } else if (format === 'csv') {
+          if (!output) {
+            output += `"table",${Object.keys(rows[0]).map(c => `"${c}"`).join(',')}\n`
+          }
+          for (const row of rows) {
+            output += `"${tbl}",${Object.values(row).map(v => escapeSQL(v)).join(',')}\n`
+          }
         }
       }
+    } finally {
+      client.release()
     }
 
     if (format === 'sql') output += `COMMIT;\n`

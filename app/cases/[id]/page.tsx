@@ -2,7 +2,6 @@
 
 import { useEffect, useState, useCallback } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { createClient } from '@/lib/supabase'
 import { evaluateSLA, formatMet, getEscalationLevel, calculatePausedDuration, adjustDeadlineForPause } from '@/lib/sla'
 import { canCloseCase, canUpdateCase, canAssignTechnician, canChangeCaseOwner, canPauseResumeSLA, canConfirmResolution } from '@/lib/permissions'
 import { cn, formatDateTime, timeAgo, getInitials } from '@/lib/utils'
@@ -25,7 +24,6 @@ import { toast } from 'sonner'
 import { compressImages } from '@/lib/compress'
 import { getS3PublicUrl } from '@/lib/s3'
 import MergeCaseButton from '@/components/cases/merge-case-button'
-import { useRealtimeActivity } from '@/hooks/use-realtime-activity'
 
 /* ── Status Flow (valid transitions) ── */
 const STATUS_FLOW: Record<CaseStatus, CaseStatus[]> = {
@@ -62,7 +60,6 @@ const TARGET_STATUS_LABELS: Record<string, string> = {
 export default function CaseDetailPage() {
   const { id } = useParams<{ id: string }>()
   const router = useRouter()
-  const supabase = createClient()
 
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [c, setCase] = useState<RepairCase | null>(null)
@@ -115,179 +112,41 @@ export default function CaseDetailPage() {
   /* ─── load data ─── */
   const loadData = useCallback(async () => {
     setLoading(true)
-    const { data: sessionData } = await supabase.auth.getSession()
-    if (!sessionData.session) return router.push('/login')
+    const res = await fetch(`/api/cases/${id}`)
+    if (res.status === 401) { router.push('/login'); return }
+    if (!res.ok) { setLoading(false); return }
+    const data = await res.json()
 
-    const { data: prof } = await supabase.from('user_profiles').select('*').eq('id', sessionData.session.user.id).single()
-    setProfile(prof as UserProfile)
-
-    // Fetch case first (no joins to avoid RLS cascade failures)
-    const { data: caseData, error: caseError } = await supabase
-      .from('repair_cases')
-      .select('*')
-      .eq('id', id)
-      .single()
-
-    console.log('caseData:', caseData, 'caseError:', caseError)
-
-    if (!caseData) { setLoading(false); return }
-    const rc = caseData as unknown as RepairCase
+    setProfile(data.profile as UserProfile)
+    const rc = data.case as RepairCase
     setCase(rc)
-
-    // Fetch asset separately
-    if (rc.asset_id) {
-      const { data: assetData } = await supabase
-        .from('assets')
-        .select('*')
-        .eq('id', rc.asset_id)
-        .single()
-      if (assetData) {
-        setAsset(assetData as Asset)
-        // Fetch vendor for this asset
-        if ((assetData as any).vendor_id) {
-          const { data: vendorData } = await supabase
-            .from('vendors')
-            .select('*')
-            .eq('id', (assetData as any).vendor_id)
-            .single()
-          if (vendorData) {
-            setVendor(vendorData as unknown as Vendor)
-            // Fetch vendor group separately
-            if ((vendorData as any).group_id) {
-              const { data: vgData } = await supabase
-                .from('vendor_groups')
-                .select('*')
-                .eq('id', (vendorData as any).group_id)
-                .single()
-              if (vgData) setVendorGroup(vgData as { id: string; name: string })
-            }
-          }
-        }
-      }
-    }
-
-    // Fetch related user profiles separately
-    const profileIds = [rc.created_by, rc.assigned_to, rc.closed_by].filter(Boolean) as string[]
-    if (profileIds.length > 0) {
-      const { data: relatedProfiles } = await supabase
-        .from('user_profiles')
-        .select('*')
-        .in('id', profileIds)
-      if (relatedProfiles) {
-        const profileMap = new Map(relatedProfiles.map(p => [p.id, p]))
-        ;(rc as any).created_by_profile = profileMap.get(rc.created_by) || null
-        ;(rc as any).assigned_to_profile = profileMap.get(rc.assigned_to || '') || null
-        ;(rc as any).closed_by_profile = profileMap.get(rc.closed_by || '') || null
-      }
-    }
-
-    // Attachments
-    const { data: atts } = await supabase.from('case_attachments').select('*').eq('case_id', id).order('created_at', { ascending: true })
-    setAttachments(atts as CaseAttachment[] || [])
-
-    // Activity log — use realtime hook for live updates
-    const { data: acts } = await supabase
-      .from('case_activity_log')
-      .select('*')
-      .eq('case_id', id)
-      .order('created_at', { ascending: true })
-
-    const actsData = acts as unknown as CaseActivity[] || []
-
-    // Fetch user profiles for activity log separately
-    if (actsData.length > 0) {
-      const actUserIds = [...new Set(actsData.map(a => a.user_id).filter(Boolean))] as string[]
-      if (actUserIds.length > 0) {
-        const { data: actUsers } = await supabase
-          .from('user_profiles')
-          .select('id, display_name')
-          .in('id', actUserIds)
-        if (actUsers) {
-          const actUserMap = new Map(actUsers.map(u => [u.id, u]))
-          for (const act of actsData) {
-            ;(act as any).user_profile = actUserMap.get(act.user_id) || null
-          }
-        }
-      }
-    }
-
-    setActivities(actsData)
-
-    // Subscribe to realtime updates
-    try {
-      // Remove previous channel if it exists (prevents duplicate subscription error)
-      const prevChannel = (window as any).__realtimeChannel
-      if (prevChannel) {
-        supabase.removeChannel(prevChannel)
-      }
-
-      const channel = supabase
-        .channel(`case-${id}`)
-        .on('postgres_changes', {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'case_activity_log',
-          filter: `case_id=eq.${id}`,
-        }, async (payload: any) => {
-          const newAct = payload.new as CaseActivity
-          if (newAct.user_id) {
-            const { data: user } = await supabase.from('user_profiles').select('id, display_name').eq('id', newAct.user_id).single()
-            ;(newAct as any).user_profile = user
-          }
-          setActivities(prev => [...prev, newAct])
-        })
-        .subscribe()
-      ;(window as any).__realtimeChannel = channel
-    } catch (e) {
-      console.error('Realtime subscription failed:', e)
-    }
-
-    // Ticket comments
-    const { data: cmts } = await supabase
-      .from('ticket_comments')
-      .select('*')
-      .eq('case_id', id)
-      .order('created_at', { ascending: true })
-
-    const commentsData = cmts as TicketComment[] || []
-
-    // Fetch author profiles separately
-    if (commentsData.length > 0) {
-      const authorIds = [...new Set(commentsData.map(c => c.author_id).filter(Boolean))] as string[]
-      if (authorIds.length > 0) {
-        const { data: authors } = await supabase
-          .from('user_profiles')
-          .select('id, display_name')
-          .in('id', authorIds)
-        if (authors) {
-          const authorMap = new Map(authors.map(a => [a.id, a]))
-          for (const cmt of commentsData) {
-            ;(cmt as any).author = authorMap.get(cmt.author_id) || null
-          }
-        }
-      }
-    }
-
-    setComments(commentsData)
-
-    // Vendor staff for assignment — load all staff in the vendor group
-    if (rc.asset?.vendor_id) {
-      const vendorData = (rc as any).asset?.vendor
-      const groupId = vendorData?.vendor_group?.id || vendorData?.group_id
-      let staffQuery = supabase.from('user_profiles').select('*').eq('is_active', true).eq('role', 'vendor_staff')
-      if (groupId) {
-        staffQuery = staffQuery.eq('vendor_group_id', groupId)
-      } else {
-        staffQuery = staffQuery.eq('vendor_id', (rc.asset as any).vendor_id)
-      }
-      const { data: staff } = await staffQuery
-      setVendorStaff(staff as UserProfile[] || [])
-    }
-
+    setAsset(data.asset as Asset | null)
+    setVendor(data.vendor as Vendor | null)
+    setVendorGroup(data.vendorGroup as { id: string; name: string } | null)
+    setAttachments((data.attachments as CaseAttachment[]) || [])
+    setActivities((data.activities as CaseActivity[]) || [])
+    setComments((data.comments as TicketComment[]) || [])
+    setVendorStaff((data.vendorStaff as UserProfile[]) || [])
     setLoading(false)
-  }, [id])
+  }, [id, router])
 
   useEffect(() => { loadData() }, [loadData])
+
+  // Poll for activity updates (replaces the Supabase realtime subscription).
+  useEffect(() => {
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/cases/${id}/activity`)
+        if (!res.ok) return
+        const data = await res.json()
+        const next = (data.activities as CaseActivity[]) || []
+        // Only update if the activity count grew, to avoid clobbering optimistic
+        // local state unnecessarily.
+        setActivities(prev => next.length >= prev.length ? next : prev)
+      } catch { /* ignore polling errors */ }
+    }, 15000)
+    return () => clearInterval(timer)
+  }, [id])
 
   /* ─── permissions ─── */
   const role = profile?.role ?? null
@@ -326,7 +185,7 @@ export default function CaseDetailPage() {
   async function changeStatus(newStatus: CaseStatus) {
     if (!c) return
     setShowStatusMenu(false)
-    const updates: any = { status: newStatus }
+    const updates: Record<string, any> = { status: newStatus }
 
     if (newStatus === 'responded' && !c.responded_at) updates.responded_at = new Date().toISOString()
     if (newStatus === 'resolved') {
@@ -348,17 +207,6 @@ export default function CaseDetailPage() {
       }
     }
 
-    // The state-machine trigger (migration 021) auto-writes the status_change
-    // audit row, so we no longer insert it here. We still check for errors so
-    // an illegal transition surfaces cleanly instead of silently no-op'ing.
-    const { error: statusErr } = await supabase.from('repair_cases').update(updates).eq('id', c.id)
-    if (statusErr) {
-      console.error('[changeStatus] error:', statusErr.message)
-      toast.error(statusErr.message)
-      loadData()
-      return
-    }
-
     // Add status change comment
     const statusMessage: Record<string, string> = {
       responded: '📌 ตอบรับเรื่องแล้ว',
@@ -369,21 +217,8 @@ export default function CaseDetailPage() {
       cancelled: '❌ ยกเลิกรายการ',
     }
     const msg = statusMessage[newStatus]
-    if (msg) {
-      await supabase.from('ticket_comments').insert({
-        case_id: c.id,
-        author_id: userId,
-        content: msg,
-        is_internal: false,
-      })
-    }
 
     // Queue notifications through the transactional outbox (migration 029).
-    // One RPC enqueues both LINE + email rows, gated by each channel's config.
-    // This replaces the previous fire-and-forget fetch() calls that were
-    // silently lost if the tab closed or the network dropped (bug #4) and
-    // closes the missing-event gaps: 'responded' now notifies (bug #3) and
-    // the LINE/email event map lives in one place (record_case_event, bug #9).
     const statusToEvent: Record<string, string> = {
       responded: 'case_assigned',     // first response = acknowledged/assigned
       in_progress: 'case_in_progress',
@@ -393,13 +228,22 @@ export default function CaseDetailPage() {
       cancelled: 'case_cancelled',
     }
     const event = statusToEvent[newStatus]
-    if (event) {
-      await supabase.rpc('record_case_event', {
-        p_case_id: c.id,
-        p_event: event,
-        p_actor_id: userId,
-        p_metadata: { status: newStatus },
-      })
+
+    const res = await fetch(`/api/cases/${c.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...updates,
+        ...(msg ? { comment: { content: msg, is_internal: false } } : {}),
+        ...(event ? { event, event_metadata: { status: newStatus } } : {}),
+      }),
+    })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      console.error('[changeStatus] error:', data.error)
+      toast.error(data.error || 'เปลี่ยนสถานะไม่สำเร็จ')
+      loadData()
+      return
     }
 
     loadData()
@@ -407,13 +251,17 @@ export default function CaseDetailPage() {
 
   async function handleConfirm(status: ConfirmationStatus) {
     if (!c) return
-    await supabase.from('repair_cases').update({
-      confirmation_status: status,
-      ...(status === 'confirmed' ? {} : { status: 'in_progress' }),
-    }).eq('id', c.id)
-    await supabase.from('case_activity_log').insert({
-      case_id: c.id, user_id: profile!.id,
-      action: 'confirmation', metadata: { confirmation_status: status },
+    await fetch(`/api/cases/${c.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        confirmation_status: status,
+        ...(status === 'confirmed' ? {} : { status: 'in_progress' }),
+        activity: {
+          action: 'confirmation',
+          metadata: { confirmation_status: status },
+        },
+      }),
     })
     loadData()
   }
@@ -425,18 +273,10 @@ export default function CaseDetailPage() {
     setSubmitting(true)
 
     try {
-      // Activity log
-      const { data: act } = await supabase.from('case_activity_log').insert({
-        case_id: c.id, user_id: profile.id,
-        action: 'comment',
-        metadata: { content: comment.trim() || 'แนบรูปภาพ' },
-      }).select('id').single()
-
-      const activityId = act?.id
-
       // Upload files via server API (avoids CORS + credential exposure).
       // Server owns the S3 key: it generates it from caseId + a sanitized
       // filename and returns it. We never trust a client-supplied path.
+      const uploadedAttachments: { file_path: string; file_name: string; file_size: number }[] = []
       for (const file of updateFiles) {
         let filePath: string | null = null
         try {
@@ -449,14 +289,18 @@ export default function CaseDetailPage() {
           filePath = data?.key ?? null
         } catch (uploadError) { console.error('Upload error:', uploadError); continue }
         if (!filePath) continue
-
-        await supabase.from('case_attachments').insert({
-          case_id: c.id, file_path: filePath,
-          file_name: file.name, file_size: file.size,
-          uploaded_by: profile.id,
-          activity_id: activityId || null,
-        })
+        uploadedAttachments.push({ file_path: filePath, file_name: file.name, file_size: file.size })
       }
+
+      // Create the activity row + link attachments in one server call.
+      await fetch(`/api/cases/${c.id}/activity`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: comment.trim() || 'แนบรูปภาพ',
+          attachments: uploadedAttachments,
+        }),
+      })
 
       // Reset
       setComment('')
@@ -473,11 +317,13 @@ export default function CaseDetailPage() {
     if (!newComment.trim() || !c || !profile) return
     setSubmittingComment(true)
     try {
-      await supabase.from('ticket_comments').insert({
-        case_id: c.id,
-        author_id: profile.id,
-        content: newComment.trim(),
-        is_internal: newCommentInternal,
+      await fetch(`/api/cases/${c.id}/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: newComment.trim(),
+          is_internal: newCommentInternal,
+        }),
       })
       setNewComment('')
       setNewCommentInternal(false)
@@ -486,22 +332,22 @@ export default function CaseDetailPage() {
     finally { setSubmittingComment(false) }
   }
 
-  async function handleAssign(userId: string) {
+  async function handleAssign(assignUserId: string) {
     if (!c) return
     setShowAssign(false)
-    await supabase.from('repair_cases').update({ assigned_to: userId }).eq('id', c.id)
-    await supabase.from('case_activity_log').insert({
-      case_id: c.id, user_id: profile!.id,
-      action: 'technician_assigned', new_value: userId,
-      metadata: { assigned_to: userId },
-    })
-    // Queue case_assigned via the outbox (bug #11: previously no notification
-    // fired on manual assignment, so the technician was never alerted).
-    await supabase.rpc('record_case_event', {
-      p_case_id: c.id,
-      p_event: 'case_assigned',
-      p_actor_id: profile!.id,
-      p_metadata: { assigned_to: userId, manual: true },
+    await fetch(`/api/cases/${c.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        assigned_to: assignUserId,
+        activity: {
+          action: 'technician_assigned',
+          new_value: assignUserId,
+          metadata: { assigned_to: assignUserId },
+        },
+        event: 'case_assigned',
+        event_metadata: { assigned_to: assignUserId, manual: true },
+      }),
     })
     loadData()
   }
@@ -509,13 +355,19 @@ export default function CaseDetailPage() {
   async function saveCategory(main: CaseMainCategory, sub: string) {
     if (!c) return
     setShowCategoryEdit(false)
-    await supabase.from('repair_cases').update({ category: main, sub_category: sub || null }).eq('id', c.id)
-    await supabase.from('case_activity_log').insert({
-      case_id: c.id, user_id: profile!.id,
-      action: 'category_change',
-      old_value: c.category || 'other',
-      new_value: main,
-      metadata: { sub_category: sub || null },
+    await fetch(`/api/cases/${c.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        category: main,
+        sub_category: sub || null,
+        activity: {
+          action: 'category_change',
+          old_value: c.category || 'other',
+          new_value: main,
+          metadata: { sub_category: sub || null },
+        },
+      }),
     })
     loadData()
   }

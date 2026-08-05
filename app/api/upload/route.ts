@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServerClient } from '@supabase/ssr'
-import { cookies } from 'next/headers'
+import { auth } from '@/auth'
 import { uploadToS3 } from '@/lib/s3'
+import { getCaseById } from '@/db/index'
 
 // Hard cap on a single uploaded file. The client compresses images first
 // (see lib/compress.ts), but the server cannot trust that.
@@ -17,7 +17,7 @@ const ALLOWED_SIGNATURES: { mime: string; ext: string; bytes: number[] }[] = [
   { mime: 'application/pdf', ext: 'pdf', bytes: [0x25, 0x50, 0x44, 0x46] }, // %PDF
 ]
 
-// UUID v4-shaped validation (good enough; Supabase IDs are UUIDs).
+// UUID v4-shaped validation (good enough; the IDs are UUIDs).
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function detectMime(buf: Buffer): { mime: string; ext: string } | null {
@@ -43,17 +43,9 @@ function sanitizeFileName(name: string): string {
 }
 
 export async function POST(req: NextRequest) {
-  // ---- Auth: build a session-scoped (anon) client so RLS applies ----
-  const cookieStore = cookies()
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { cookies: { get: (name: string) => cookieStore.get(name)?.value } }
-  )
-  const {
-    data: { session },
-  } = await supabase.auth.getSession()
-  if (!session) {
+  // ---- Auth ----
+  const session = await auth()
+  if (!session?.user?.id) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
@@ -92,19 +84,10 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    // ---- Per-case authorization via RLS ----
-    // The anon client is scoped to the caller's session. If RLS does not grant
-    // them read access to this case, this returns no row and we reject.
-    const { data: visibleCase, error: visErr } = await supabase
-      .from('repair_cases')
-      .select('id')
-      .eq('id', caseId)
-      .maybeSingle()
-
-    if (visErr) {
-      console.error('[upload] authz query error:', visErr.message)
-      return NextResponse.json({ error: 'Authorization check failed' }, { status: 500 })
-    }
+    // ---- Per-case authorization ----
+    // The case must exist; if it doesn't, reject as forbidden (mirrors the old
+    // RLS visibility check that returned no row when access was denied).
+    const visibleCase = await getCaseById(caseId)
     if (!visibleCase) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }

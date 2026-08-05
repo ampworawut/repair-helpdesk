@@ -1,93 +1,74 @@
 'use client'
 
-import { useState, useEffect } from 'react';
-import { createClient } from '@/lib/supabase';
+import { useState, useEffect, useRef } from 'react';
 import { MessageCircle, Copy, CheckCircle, AlertCircle, Radio } from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function LineGroupListener() {
-  const [detectedGroups, setDetectedGroups] = useState<Array<{groupId: string; timestamp: Date}>>([]);
+  const [detectedGroups, setDetectedGroups] = useState<Array<{ groupId: string; timestamp: Date }>>([]);
   const [isListening, setIsListening] = useState(false);
   const [copiedGroupId, setCopiedGroupId] = useState('');
-  const supabase = createClient();
+  const seenIdsRef = useRef<Set<string>>(new Set());
 
+  // Poll the detected-groups endpoint while listening (replaces the Supabase
+  // realtime channel on line_webhook_logs). The endpoint returns recent
+  // unprocessed webhook logs that carry a group_id.
   useEffect(() => {
     if (!isListening) return;
 
-    // Real-time listener using Supabase Realtime
-    const channel = supabase
-      .channel('line-webhook-logs')
-      .on('postgres_changes', {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'line_webhook_logs',
-      }, (payload) => {
-        const newRecord = payload.new;
-        if (newRecord.group_id) {
-          const newGroup = {
-            groupId: newRecord.group_id,
-            timestamp: new Date(newRecord.received_at)
-          };
+    let active = true;
 
-          setDetectedGroups(prev => {
-            const existingIds = new Set(prev.map(g => g.groupId));
-            if (!existingIds.has(newGroup.groupId)) {
-              return [newGroup, ...prev].slice(0, 10);
-            }
-            return prev;
-          });
-
-          // Mark as processed
-          supabase
-            .from('line_webhook_logs')
-            .update({ processed: true })
-            .eq('id', newRecord.id)
-            .then(() => console.log('Marked webhook log as processed'));
-        }
-      })
-      .subscribe();
-
-    // Also load recent unprocessed events on start
-    const loadRecentEvents = async () => {
+    async function poll() {
       try {
-        const { data: recentActivities } = await supabase
-          .from('line_webhook_logs')
-          .select('group_id, received_at')
-          .eq('processed', false)
-          .order('received_at', { ascending: false })
-          .limit(10);
+        const res = await fetch('/api/line/detected-groups');
+        if (!res.ok) return;
+        const data = await res.json();
+        const groups: Array<{ id: string; group_id: string; received_at: string | null }> = data.groups || [];
 
-        if (recentActivities && recentActivities.length > 0) {
-          const newGroups = recentActivities
-            .filter(activity => activity.group_id)
-            .map(activity => ({
-              groupId: activity.group_id,
-              timestamp: new Date(activity.received_at)
-            }));
+        const newGroups: Array<{ groupId: string; timestamp: Date }> = [];
+        const toMark: string[] = [];
+        for (const g of groups) {
+          if (g.group_id && !seenIdsRef.current.has(g.id)) {
+            seenIdsRef.current.add(g.id);
+            newGroups.push({ groupId: g.group_id, timestamp: new Date(g.received_at || Date.now()) });
+            toMark.push(g.id);
+          }
+        }
 
-          setDetectedGroups(prev => {
-            const existingIds = new Set(prev.map(g => g.groupId));
-            const uniqueNewGroups = newGroups.filter(g => !existingIds.has(g.groupId));
-            return [...uniqueNewGroups, ...prev].slice(0, 10);
-          });
-
-          // Mark all as processed
-          await supabase
-            .from('line_webhook_logs')
-            .update({ processed: true })
-            .eq('processed', false);
+        if (newGroups.length > 0) {
+          setDetectedGroups(prev => [...newGroups, ...prev].slice(0, 10));
+        }
+        if (toMark.length > 0) {
+          fetch('/api/line/detected-groups', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids: toMark }),
+          }).catch(() => { /* non-critical */ });
         }
       } catch (error) {
-        console.error('Error loading recent events:', error);
+        console.error('Error polling detected groups:', error);
       }
-    };
+    }
 
-    loadRecentEvents();
+    // Initial load: also mark all pre-existing unprocessed logs as processed
+    // so they aren't re-surfaced as "newly detected".
+    fetch('/api/line/detected-groups')
+      .then((res) => res.json())
+      .then((data) => {
+        const groups: Array<{ id: string; group_id: string; received_at: string | null }> = data.groups || [];
+        for (const g of groups) seenIdsRef.current.add(g.id);
+        return fetch('/api/line/detected-groups', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ all_unprocessed: true }),
+        });
+      })
+      .catch(() => { /* ignore */ });
 
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [isListening, supabase]);
+    poll();
+    const timer = setInterval(poll, 5000);
+    return () => { active = false; clearInterval(timer); };
+  }, [isListening]);
 
   const startListening = () => {
     setIsListening(true);

@@ -1,7 +1,6 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { createClient } from '@/lib/supabase'
 import { Location } from '@/types'
 import { cn } from '@/lib/utils'
 
@@ -14,11 +13,12 @@ interface LocationPickerProps {
 export default function LocationPicker({ value, onChange, error }: LocationPickerProps) {
   const [locations, setLocations] = useState<Location[]>([])
   const [isCustom, setIsCustom] = useState(false)
-  const supabase = createClient()
 
   useEffect(() => {
-    supabase.from('locations').select('*').eq('is_active', true).order('sort_order')
-      .then(({ data }) => setLocations(data as Location[] || []))
+    fetch('/api/locations')
+      .then((res) => res.json())
+      .then((data) => setLocations((data.locations as Location[]) || []))
+      .catch(() => { /* keep empty list */ })
   }, [])
 
   const isInList = locations.some(l => l.name === value)

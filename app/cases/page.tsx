@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { createClient } from '@/lib/supabase'
-import { RepairCase, UserProfile, STATUS_LABELS, PRIORITY_LABELS, STATUS_COLORS, PRIORITY_COLORS, CaseStatus } from '@/types'
+import { useProfile } from '@/contexts/profile-context'
+import { RepairCase, STATUS_LABELS, PRIORITY_LABELS, STATUS_COLORS, PRIORITY_COLORS, CaseStatus } from '@/types'
 import { getMainLabel, getMainColor, type CaseMainCategory } from '@/lib/categories'
 import { cn, formatDateTime, timeAgo } from '@/lib/utils'
 import Link from 'next/link'
@@ -11,7 +11,7 @@ import { toast } from 'sonner'
 
 export default function CasesListPage() {
   const [cases, setCases] = useState<RepairCase[]>([])
-  const [profile, setProfile] = useState<UserProfile | null>(null)
+  const { profile } = useProfile()
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [priorityFilter, setPriorityFilter] = useState('all')
@@ -23,58 +23,32 @@ export default function CasesListPage() {
   const [bulking, setBulking] = useState(false)
   const [bulkAssign, setBulkAssign] = useState('')
   const [vendorStaff, setVendorStaff] = useState<any[]>([])
-  const supabase = createClient()
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (!session) return
-      supabase.from('user_profiles').select('*').eq('id', session.user.id).single()
-        .then(({ data }) => {
-          setProfile(data as UserProfile)
-          // Load vendor staff for bulk assign
-          if (data?.role === 'admin' || data?.role === 'supervisor') {
-            supabase.from('user_profiles').select('id, display_name').eq('role', 'vendor_staff').eq('is_active', true)
-              .then(({ data: staff }) => setVendorStaff(staff || []))
-          }
-        })
-    })
-  }, [])
+    async function loadStaff() {
+      if (profile?.role !== 'admin' && profile?.role !== 'supervisor') return
+      try {
+        const res = await fetch('/api/users?role=vendor_staff&active=true')
+        if (!res.ok) return
+        const data = await res.json()
+        setVendorStaff(data.users || [])
+      } catch { /* endpoint optional */ }
+    }
+    loadStaff()
+  }, [profile?.role])
 
   useEffect(() => { loadCases() }, [statusFilter, priorityFilter, dateFrom, dateTo])
 
   async function loadCases() {
     setLoading(true)
-    let q = supabase.from('repair_cases').select('*')
-    if (statusFilter !== 'all') q = q.eq('status', statusFilter)
-    if (priorityFilter !== 'all') q = q.eq('priority', priorityFilter)
-    if (dateFrom) q = q.gte('created_at', new Date(dateFrom).toISOString())
-    if (dateTo) q = q.lte('created_at', new Date(dateTo + 'T23:59:59').toISOString())
-
-    const { data } = await q.order('created_at', { ascending: false }).limit(200)
-    const casesData = data as unknown as RepairCase[] || []
-
-    if (casesData.length > 0) {
-      const assetIds = casesData.map(c => c.asset_id).filter(Boolean) as string[]
-      const userIds = casesData.map(c => c.created_by).filter(Boolean) as string[]
-      const [assetResult, profileResult] = await Promise.all([
-        assetIds.length > 0 ? supabase.from('assets').select('id, asset_code, model, vendor_id').in('id', assetIds) : Promise.resolve({ data: [] }),
-        userIds.length > 0 ? supabase.from('user_profiles').select('display_name, id').in('id', userIds) : Promise.resolve({ data: [] }),
-      ])
-      const assetMap = new Map((assetResult.data || []).map(a => [a.id, a]))
-      const profileMap = new Map((profileResult.data || []).map(p => [p.id, p]))
-      const vendorIds = [...new Set((assetResult.data || []).map(a => (a as any).vendor_id).filter(Boolean))] as string[]
-      let vendorMap = new Map()
-      if (vendorIds.length > 0) {
-        const { data: vendors } = await supabase.from('vendors').select('id, name').in('id', vendorIds)
-        if (vendors) vendorMap = new Map(vendors.map(v => [v.id, v]))
-      }
-      for (const c of casesData) {
-        const asset = assetMap.get(c.asset_id) || null
-        if (asset && vendorMap.has((asset as any).vendor_id)) (asset as any).vendor = vendorMap.get((asset as any).vendor_id)
-        ;(c as any).asset = asset
-        ;(c as any).created_by_profile = profileMap.get(c.created_by) || null
-      }
-    }
+    const params = new URLSearchParams()
+    if (statusFilter !== 'all') params.set('status', statusFilter)
+    if (priorityFilter !== 'all') params.set('priority', priorityFilter)
+    if (dateFrom) params.set('dateFrom', dateFrom)
+    if (dateTo) params.set('dateTo', dateTo)
+    const res = await fetch(`/api/cases?${params.toString()}`)
+    const data = await res.json()
+    const casesData = (data.cases as RepairCase[]) || []
     setCases(casesData)
     setSelected(new Set())
     setLoading(false)
@@ -136,26 +110,26 @@ export default function CasesListPage() {
     if (!bulkAssign || selected.size === 0) return
     setBulking(true)
     const ids = [...selected]
-    const { error } = await supabase.from('repair_cases').update({ assigned_to: bulkAssign }).in('id', ids)
-    if (error) {
-      toast.error(error.message)
-    } else {
-      // Audit: single-case assignment logs technician_assigned; bulk must too,
-      // otherwise these assignments are invisible in the activity trail.
-      await supabase.from('case_activity_log').insert(
-        ids.map(caseId => ({
-          case_id: caseId,
-          user_id: profile?.id ?? null,
-          action: 'technician_assigned',
-          new_value: bulkAssign,
-          metadata: { assigned_to: bulkAssign, bulk: true },
-        }))
-      )
-      toast.success(`มอบหมายช่าง ${ids.length} รายการ`)
+    try {
+      const res = await fetch('/api/cases/bulk-assign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, assigned_to: bulkAssign }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'ไม่สามารถมอบหมายได้')
+      } else {
+        toast.success(`มอบหมายช่าง ${ids.length} รายการ`)
+      }
+    } catch (err) {
+      console.error('[bulk assign] error:', err)
+      toast.error('ไม่สามารถติดต่อเซิร์ฟเวอร์ได้')
+    } finally {
+      setBulking(false)
+      setBulkAssign('')
+      loadCases()
     }
-    setBulking(false)
-    setBulkAssign('')
-    loadCases()
   }
 
   const isAdmin = profile?.role === 'admin' || profile?.role === 'supervisor'

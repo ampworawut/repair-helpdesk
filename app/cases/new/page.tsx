@@ -1,9 +1,9 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { createClient } from '@/lib/supabase'
-import { Asset, UserProfile } from '@/types'
+import { useProfile } from '@/contexts/profile-context'
+import { Asset } from '@/types'
 import { cn } from '@/lib/utils'
 import LocationPicker from '@/components/cases/location-picker'
 import AssetAutocomplete from '@/components/cases/asset-autocomplete'
@@ -15,9 +15,8 @@ import { toast } from 'sonner'
 
 export default function NewCasePage() {
   const router = useRouter()
-  const supabase = createClient()
+  const { profile } = useProfile()
 
-  const [profile, setProfile] = useState<UserProfile | null>(null)
   const [selectedAsset, setSelectedAsset] = useState<Asset | null>(null)
   const [files, setFiles] = useState<File[]>([])
   const [previews, setPreviews] = useState<string[]>([])
@@ -31,14 +30,6 @@ export default function NewCasePage() {
     priority: 'low' as string,
     description: '',
   })
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (!session) return router.push('/login')
-      supabase.from('user_profiles').select('*').eq('id', session.user.id).single()
-        .then(({ data }) => setProfile(data as UserProfile))
-    })
-  }, [])
 
   function handleAssetSelect(asset: Asset) {
     setSelectedAsset(asset)
@@ -88,49 +79,42 @@ export default function NewCasePage() {
 
     setSubmitting(true)
     try {
-      // 0. Check if asset already has an active case
-      if (selectedAsset?.id) {
-        const { data: existingCases } = await supabase
-          .from('repair_cases')
-          .select('id, case_no, status')
-          .eq('asset_id', selectedAsset.id)
-          .not('status', 'in', '(closed,cancelled)')
-          .limit(1)
-
-        if (existingCases && existingCases.length > 0) {
-          toast.error(`เครื่อง ${selectedAsset.asset_code} มีเคสที่ยังไม่สิ้นสุด (${existingCases[0].case_no})`)
-          setSubmitting(false)
-          return
-        }
-      }
-
-      // 1. Classify
+      // 1. Classify (client-side heuristic; the server persists the result).
       const { main, sub } = classifyCase(form.title, form.description)
 
-      // 2. Create case
-      let caseData: any = {
-        asset_id: selectedAsset?.id || null,
-        title: form.title,
-        description: form.description || null,
-        priority: form.priority,
-        category: main,
-        sub_category: sub || null,
-        service_location: form.serviceLocation,
-        created_by: profile.id,
-      };
+      // 2. Create case via API route. The route also handles the activity log,
+      //    the record_case_event outbox enqueue, and the asset status update.
+      const createRes = await fetch('/api/cases', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          asset_id: selectedAsset?.id || null,
+          title: form.title,
+          description: form.description || null,
+          priority: form.priority,
+          category: main,
+          sub_category: sub || null,
+          service_location: form.serviceLocation,
+        }),
+      })
 
-      const { data: newCase, error: caseError } = await supabase
-        .from('repair_cases')
-        .insert(caseData)
-        .select('id')
-        .single()
+      const createData = await createRes.json()
+      if (!createRes.ok) {
+        if (createData.error === 'asset_has_open_case') {
+          toast.error(`เครื่อง ${selectedAsset?.asset_code} มีเคสที่ยังไม่สิ้นสุด (${createData.case_no})`)
+        } else {
+          toast.error(createData.error || 'ไม่สามารถสร้างเคสได้')
+        }
+        setSubmitting(false)
+        return
+      }
+      const caseId: string = createData.id
 
-      if (caseError) throw caseError
-      const caseId = newCase.id
-
-      // 2. Upload files via server API (avoids CORS + credential exposure).
-      // Server owns the S3 key: it generates it from caseId + a sanitized
-      // filename and returns it. We never trust a client-supplied path.
+      // 3. Upload files via server API (avoids CORS + credential exposure).
+      //    Server owns the S3 key: it generates it from caseId + a sanitized
+      //    filename and returns it. We never trust a client-supplied path.
+      //    After each upload, register the attachment via the activity endpoint
+      //    so it is linked to the case and the activity trail.
       for (const file of files) {
         let filePath: string | null = null
         try {
@@ -147,37 +131,14 @@ export default function NewCasePage() {
         }
         if (!filePath) continue
 
-        await supabase.from('case_attachments').insert({
-          case_id: caseId,
-          file_path: filePath,
-          file_name: file.name,
-          file_size: file.size,
-          uploaded_by: profile.id,
+        await fetch(`/api/cases/${caseId}/activity`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            content: 'แนบรูปภาพ',
+            attachments: [{ file_path: filePath, file_name: file.name, file_size: file.size }],
+          }),
         })
-      }
-
-      // 3. Log activity
-      await supabase.from('case_activity_log').insert({
-        case_id: caseId,
-        user_id: profile.id,
-        action: 'create_case',
-        metadata: { content: 'สร้างเคส' },
-      })
-
-      // Queue case_created via the transactional outbox (migration 029).
-      // Replaces the prior fire-and-forget fetch() that was silently lost on
-      // tab close / network drop. The auto-assign trigger (also 029) handles
-      // case_assigned separately if the vendor has auto_assign_enabled.
-      await supabase.rpc('record_case_event', {
-        p_case_id: caseId,
-        p_event: 'case_created',
-        p_actor_id: profile.id,
-        p_metadata: null,
-      })
-
-      // 4. Update asset status to 'under_repair'
-      if (selectedAsset?.id) {
-        await supabase.from('assets').update({ status: 'under_repair' }).eq('id', selectedAsset.id)
       }
 
       router.push(`/cases/${caseId}`)

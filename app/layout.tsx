@@ -6,11 +6,12 @@ import AppLayout from '@/components/layout/app-layout'
 import { ThemeProvider } from '@/contexts/theme-context'
 import { SLAInit } from '@/components/sla-init'
 import { KeyboardShortcuts } from '@/components/keyboard-shortcuts'
+import { AuthSessionProvider } from '@/components/providers/session-provider'
 
 // This app is fully dynamic — every page reads auth/session from cookies via
-// Supabase. Opt out of static prerendering at the root so `next build` doesn't
-// try to evaluate pages at build time (which fails when Supabase env vars
-// aren't present in the build environment).
+// Auth.js. Opt out of static prerendering at the root so `next build` doesn't
+// try to evaluate pages at build time (which fails when env vars aren't
+// present in the build environment).
 export const dynamic = 'force-dynamic'
 
 const notoSansThai = Noto_Sans_Thai({
@@ -46,10 +47,12 @@ export default function RootLayout({
       </head>
       <body className={notoSansThai.className}>
         <ThemeProvider>
-          <SLAInit />
-          <KeyboardShortcuts />
-          <AppLayout>{children}</AppLayout>
-          <Toaster position="top-right" richColors />
+          <AuthSessionProvider>
+            <SLAInit />
+            <KeyboardShortcuts />
+            <AppLayout>{children}</AppLayout>
+            <Toaster position="top-right" richColors />
+          </AuthSessionProvider>
         </ThemeProvider>
         {process.env.NODE_ENV === 'production' && (
           <script dangerouslySetInnerHTML={{ __html: `

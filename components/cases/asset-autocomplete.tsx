@@ -1,7 +1,6 @@
 'use client'
 
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { createClient } from '@/lib/supabase'
 import { Asset } from '@/types'
 import { cn } from '@/lib/utils'
 import { Search, Loader2, Filter } from 'lucide-react'
@@ -24,7 +23,6 @@ export default function AssetAutocomplete({ value, asset, onSelect, onClear, err
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
-  const supabaseRef = useRef(createClient())
   const debounceRef = useRef<ReturnType<typeof setTimeout>>()
 
   // Sync external value changes (e.g. form reset)
@@ -51,18 +49,12 @@ export default function AssetAutocomplete({ value, asset, onSelect, onClear, err
     }
 
     setLoading(true)
-    let query = supabaseRef.current
-      .from('assets')
-      .select('*, vendor:vendor_id(id, name)')
-      .or(`asset_code.ilike.%${q}%,model.ilike.%${q}%,serial_number.ilike.%${q}%`)
-      .order('asset_code', { ascending: true })
-      .limit(20)
+    const params = new URLSearchParams({ q })
+    if (filterInUse) params.set('in_use', 'true')
+    const res = await fetch(`/api/assets?${params.toString()}`)
+    const data = await res.json()
 
-    if (filterInUse) query = query.eq('status', 'in_use')
-
-    const { data } = await query
-
-    setResults((data as Asset[]) || [])
+    setResults((data.assets as Asset[]) || [])
     setLoading(false)
     setOpen(true)
     setHighlightIdx(-1)

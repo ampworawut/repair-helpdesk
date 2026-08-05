@@ -1,7 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { createClient } from '@/lib/supabase'
 import { useProfile } from '@/contexts/profile-context'
 import { RepairCase, STATUS_LABELS, type CaseStatus } from '@/types'
 import { cn, timeAgo } from '@/lib/utils'
@@ -20,17 +19,13 @@ export default function DashboardPage() {
   const [allCases, setAllCases] = useState<RepairCase[]>([])
   const { profile } = useProfile()
   const [counts, setCounts] = useState({ total: 0, pending: 0, slaWarning: 0, breached: 0, onHold: 0 })
-  const supabase = createClient()
 
   useEffect(() => { loadCases() }, [])
 
   async function loadCases() {
-    const { data: allData } = await supabase
-      .from('repair_cases')
-      .select('*, asset:assets(asset_code, model)')
-      .order('created_at', { ascending: false })
-      .limit(200)
-    const arr = (allData as unknown as RepairCase[]) || []
+    const res = await fetch('/api/dashboard')
+    const data = await res.json()
+    const arr = (data.cases as RepairCase[]) || []
     setAllCases(arr)
 
     const now = new Date()

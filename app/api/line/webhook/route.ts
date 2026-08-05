@@ -1,9 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { validateSignature, downloadLineImage, getVendorGroupByLineId, pushToGroup } from '@/lib/line';
-import { createClient } from '@/lib/supabase-server';
 import { compressImageServer } from '@/lib/compress-server';
 import { uploadToS3 } from '@/lib/s3';
 import { STATUS_LABELS, PRIORITY_LABELS, type CasePriority } from '@/types';
+import {
+  insertLineWebhookLog,
+  getCaseByCaseNo,
+  getRecentOpenCaseForVendorGroup,
+  insertActivity,
+  insertAttachment,
+} from '@/db/index';
 
 // Types for webhook event (matching LINE API shape)
 interface LineEvent {
@@ -88,7 +94,6 @@ async function handleTextMessage(
   vendorGroup: { id: string; name: string }
 ) {
   const text = event.message?.text?.trim() || '';
-  const supabase = createClient(true);
   const lineGroupId = event.source.groupId!;
 
   // Case number lookup: detect patterns like REP-26-0005, #5, or just 0005
@@ -103,11 +108,7 @@ async function handleTextMessage(
   }
 
   if (caseNo) {
-    const { data: caseData } = await supabase
-      .from('repair_cases')
-      .select('case_no, title, status, priority')
-      .eq('case_no', caseNo)
-      .single();
+    const caseData = await getCaseByCaseNo(caseNo);
 
     if (caseData) {
       const reply = [
@@ -133,16 +134,13 @@ async function handleTextMessage(
 }
 
 async function logWebhookEvent(event: LineEvent) {
-  const supabase = createClient(true);
-  
   try {
-    await supabase.from('line_webhook_logs').insert({
-      event_type: event.type,
-      group_id: event.source.groupId,
-      user_id: event.source.userId,
-      message_type: event.message?.type,
-      message_text: event.message?.type === 'text' ? event.message.text : null,
-      processed: false
+    await insertLineWebhookLog({
+      eventType: event.type,
+      groupId: event.source.groupId,
+      userId: event.source.userId,
+      messageType: event.message?.type,
+      messageText: event.message?.type === 'text' ? event.message.text : null,
     });
   } catch (err) {
     console.error('[LINE] Failed to log webhook event:', err);
@@ -151,7 +149,7 @@ async function logWebhookEvent(event: LineEvent) {
 
 async function handleUnregisteredGroup(event: LineEvent, lineGroupId: string) {
   const text = event.message?.text?.trim().toLowerCase() || '';
-  
+
   if (text === '/register' || text === 'register' || text === '/detect') {
     await sendMessage(
       lineGroupId,
@@ -190,26 +188,12 @@ async function handleImageMessage(event: LineEvent, vendorGroupId: string) {
     return;
   }
 
-  const supabase = createClient(true);
-
   // Find the most recent open case belonging to THIS vendor group.
   // The vendor-group filter MUST be inside the query (not checked after) —
   // otherwise the globally most-recent open case is returned and then
   // rejected when it happens to belong to a different group, silently
   // dropping the photo (bug #2). We scope via asset → vendor → group_id.
-  const { data: recentCase } = await supabase
-    .from('repair_cases')
-    .select(`
-      id, case_no, asset_id,
-      asset:asset_id ( vendor:vendor_id ( group_id ) )
-    `)
-    .not('status', 'in', '(closed,cancelled)')
-    .order('created_at', { ascending: false })
-    .limit(1)
-    // Only cases whose asset's vendor belongs to this vendor group.
-    // PostgREST resolves the dotted path against the select join above.
-    .eq('asset.vendor.group_id', vendorGroupId)
-    .single();
+  const recentCase = await getRecentOpenCaseForVendorGroup(vendorGroupId);
 
   if (!recentCase) {
     await pushToGroup(event.source.groupId, '❌ ไม่พบเคสที่เปิดอยู่ของกลุ่มนี้เพื่อแนบรูป');
@@ -231,20 +215,21 @@ async function handleImageMessage(event: LineEvent, vendorGroupId: string) {
   }
 
   // Log activity
-  const { data: act } = await supabase.from('case_activity_log').insert({
-    case_id: recentCase.id,
-    user_id: null, // system action from LINE
+  const actId = await insertActivity({
+    caseId: recentCase.id,
+    userId: null, // system action from LINE
     action: 'comment',
     metadata: { content: 'แนบรูปภาพจาก LINE' },
-  }).select('id').single();
+  });
 
   // Record attachment with activity_id
-  await supabase.from('case_attachments').insert({
-    case_id: recentCase.id,
-    file_path: filePath,
-    file_name: fileName,
-    file_size: compressed.length,
-    activity_id: act?.id || null,
+  await insertAttachment({
+    caseId: recentCase.id,
+    filePath,
+    fileName,
+    fileSize: compressed.length,
+    uploadedBy: null,
+    activityId: actId,
   });
 
   await pushToGroup(

@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase-server'
+import { getEmailConfig } from '@/db/index'
 
 // Single source of truth for outbound email.
 //
@@ -20,17 +20,16 @@ export async function sendEmail(
   subject: string,
   text: string
 ): Promise<SendEmailResult> {
-  const supabase = createClient(true)
-  const { data: config } = await supabase.from('email_config').select('*').single()
+  const config = await getEmailConfig()
 
   if (!config?.enabled) {
     return { ok: false, mode: 'disabled' }
   }
 
-  const from = config.from_address || 'RepairDesk <noreply@repairdesk.app>'
+  const from = config.fromAddress || 'RepairDesk <noreply@repairdesk.app>'
 
   if (config.provider === 'resend') {
-    const apiKey = config.resend_api_key || process.env.RESEND_API_KEY
+    const apiKey = config.resendApiKey || process.env.RESEND_API_KEY
     if (!apiKey) {
       console.log(`[EMAIL] No API key — would send to ${to}: ${subject}\n${text}`)
       return { ok: true, mode: 'log' }
@@ -51,7 +50,7 @@ export async function sendEmail(
 
   if (config.provider === 'smtp') {
     // SMTP via nodemailer would go here — for now log (matches prior behavior).
-    console.log(`[EMAIL SMTP] ${config.smtp_host}:${config.smtp_port} → ${to}: ${subject}`)
+    console.log(`[EMAIL SMTP] ${config.smtpHost}:${config.smtpPort} → ${to}: ${subject}`)
     return { ok: true, mode: 'log' }
   }
 

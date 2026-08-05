@@ -1,18 +1,15 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
-import { createClient } from '@/lib/supabase'
-import { UserProfile, ROLE_LABELS } from '@/types'
+import { useState } from 'react'
+import { useProfile } from '@/contexts/profile-context'
+import { ROLE_LABELS } from '@/types'
 import { formatDateTime } from '@/lib/utils'
 import { ArrowLeft, Lock, Eye, EyeOff, Check, AlertTriangle } from 'lucide-react'
 import Link from 'next/link'
 
 export default function ProfilePage() {
-  const router = useRouter()
-  const supabase = createClient()
-  const [profile, setProfile] = useState<UserProfile | null>(null)
-  const [loading, setLoading] = useState(true)
+  const { profile } = useProfile()
+  const [loading, setLoading] = useState(false)
 
   // Password form
   const [showForm, setShowForm] = useState(false)
@@ -23,17 +20,6 @@ export default function ProfilePage() {
   const [showNew, setShowNew] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (!session) { router.push('/login'); return }
-      supabase.from('user_profiles').select('*').eq('id', session.user.id).single()
-        .then(({ data }) => {
-          setProfile(data as UserProfile)
-          setLoading(false)
-        })
-    })
-  }, [])
 
   async function handleChangePassword(e: React.FormEvent) {
     e.preventDefault()
@@ -69,9 +55,13 @@ export default function ProfilePage() {
         setOldPassword('')
         setNewPassword('')
         setConfirmPassword('')
-        // Refresh profile to get updated password_changed_at
-        const { data } = await supabase.from('user_profiles').select('*').eq('id', profile!.id).single()
-        if (data) setProfile(data as UserProfile)
+        // Refresh profile to get updated password_changed_at.
+        const profRes = await fetch('/api/profile')
+        if (profRes.ok) {
+          // The ProfileProvider owns the profile state; trigger a reload by
+          // reloading the page so the layout re-fetches it.
+          window.location.reload()
+        }
       }
     } catch (err: any) {
       setMessage({ type: 'error', text: 'เกิดข้อผิดพลาด: ' + (err.message || '') })

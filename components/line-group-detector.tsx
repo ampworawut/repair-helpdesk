@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react';
-import { createClient } from '@/lib/supabase';
 import { MessageCircle, Copy, CheckCircle, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -9,7 +8,6 @@ export default function LineGroupDetector() {
   const [detectedGroupId, setDetectedGroupId] = useState('');
   const [isDetecting, setIsDetecting] = useState(false);
   const [copied, setCopied] = useState(false);
-  const supabase = createClient();
 
   const startDetection = async () => {
     setIsDetecting(true);

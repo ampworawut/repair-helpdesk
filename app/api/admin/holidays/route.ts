@@ -1,91 +1,107 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServerClient } from '@supabase/ssr'
-import { createClient } from '@supabase/supabase-js'
-import { cookies } from 'next/headers'
-
-function adminAuth(cookieStore: any) {
-  const supabaseAuth = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { cookies: { get: (name: string) => cookieStore.get(name)?.value } }
-  )
-  return supabaseAuth
-}
-
-function adminClient() {
-  return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } }
-  )
-}
+import { auth } from '@/auth'
+import { db, pool } from '@/db/client'
+import { holidays } from '@/db/schema'
+import { getProfileByUserId } from '@/db/index'
+import { asc, eq } from 'drizzle-orm'
 
 export async function GET() {
-  const supabaseAuth = adminAuth(cookies())
-  const { data: { session } } = await supabaseAuth.auth.getSession()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  try {
+    const session = await auth()
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
 
-  const { data } = await adminClient().from('holidays').select('*').order('date', { ascending: true })
-  return NextResponse.json(data || [])
+    const rows = await db.select({
+      id: holidays.id,
+      date: holidays.date,
+      name: holidays.name,
+    }).from(holidays).orderBy(asc(holidays.date))
+
+    return NextResponse.json(rows)
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message || 'Internal error' }, { status: 500 })
+  }
 }
 
 export async function POST(req: NextRequest) {
-  const supabaseAuth = adminAuth(cookies())
-  const { data: { session } } = await supabaseAuth.auth.getSession()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  try {
+    const session = await auth()
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
 
-  const { data: profile } = await supabaseAuth.from('user_profiles').select('role').eq('id', session.user.id).single()
-  if (!profile || profile.role !== 'admin') return NextResponse.json({ error: 'Admin only' }, { status: 403 })
+    const profile = await getProfileByUserId(session.user.id)
+    if (!profile || profile.role !== 'admin') {
+      return NextResponse.json({ error: 'Admin only' }, { status: 403 })
+    }
 
-  const body = await req.json()
-  const supabaseAdmin = adminClient()
+    const body = await req.json()
 
-  // Bulk import
-  if (body.holidays && Array.isArray(body.holidays)) {
-    const rows = body.holidays.map((h: any) => ({
-      date: h.date,
-      name: h.name,
-      created_by: session.user.id,
-    }))
-    const { error } = await supabaseAdmin.from('holidays').upsert(rows, { onConflict: 'date' })
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-    return NextResponse.json({ ok: true, count: rows.length })
+    // Bulk import
+    if (body.holidays && Array.isArray(body.holidays)) {
+      const client = await pool.connect()
+      try {
+        await client.query(
+          `INSERT INTO holidays (date, name, created_by)
+           VALUES ${body.holidays.map((_: any, i: number) => `($${i * 3 + 1}, $${i * 3 + 2}, $${i * 3 + 3})`).join(', ')}
+           ON CONFLICT (date) DO UPDATE SET name = EXCLUDED.name`,
+          body.holidays.flatMap((h: any) => [h.date, h.name, session.user.id]),
+        )
+      } finally {
+        client.release()
+      }
+      return NextResponse.json({ ok: true, count: body.holidays.length })
+    }
+
+    // Single add
+    await db.insert(holidays).values({
+      date: body.date,
+      name: body.name,
+      createdBy: session.user.id,
+    })
+    return NextResponse.json({ ok: true })
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message || 'Internal error' }, { status: 500 })
   }
-
-  // Single add
-  const { error } = await supabaseAdmin.from('holidays').insert({
-    date: body.date,
-    name: body.name,
-    created_by: session.user.id,
-  })
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json({ ok: true })
 }
 
 export async function PUT(req: NextRequest) {
-  const supabaseAuth = adminAuth(cookies())
-  const { data: { session } } = await supabaseAuth.auth.getSession()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  try {
+    const session = await auth()
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
 
-  const { data: profile } = await supabaseAuth.from('user_profiles').select('role').eq('id', session.user.id).single()
-  if (!profile || profile.role !== 'admin') return NextResponse.json({ error: 'Admin only' }, { status: 403 })
+    const profile = await getProfileByUserId(session.user.id)
+    if (!profile || profile.role !== 'admin') {
+      return NextResponse.json({ error: 'Admin only' }, { status: 403 })
+    }
 
-  const { id, date, name } = await req.json()
-  const { error } = await adminClient().from('holidays').update({ date, name }).eq('id', id)
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json({ ok: true })
+    const { id, date, name } = await req.json()
+    await db.update(holidays).set({ date, name }).where(eq(holidays.id, id))
+    return NextResponse.json({ ok: true })
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message || 'Internal error' }, { status: 500 })
+  }
 }
 
 export async function DELETE(req: NextRequest) {
-  const supabaseAuth = adminAuth(cookies())
-  const { data: { session } } = await supabaseAuth.auth.getSession()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  try {
+    const session = await auth()
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
 
-  const { data: profile } = await supabaseAuth.from('user_profiles').select('role').eq('id', session.user.id).single()
-  if (!profile || profile.role !== 'admin') return NextResponse.json({ error: 'Admin only' }, { status: 403 })
+    const profile = await getProfileByUserId(session.user.id)
+    if (!profile || profile.role !== 'admin') {
+      return NextResponse.json({ error: 'Admin only' }, { status: 403 })
+    }
 
-  const { id } = await req.json()
-  const { error } = await adminClient().from('holidays').delete().eq('id', id)
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json({ ok: true })
+    const { id } = await req.json()
+    await db.delete(holidays).where(eq(holidays.id, id))
+    return NextResponse.json({ ok: true })
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message || 'Internal error' }, { status: 500 })
+  }
 }

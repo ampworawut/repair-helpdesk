@@ -1,74 +1,64 @@
-import { createServerClient } from '@supabase/ssr'
-import { NextResponse, type NextRequest } from 'next/server'
+// middleware.ts — request-level auth gate using Auth.js v5.
+//
+// Replaces the Supabase-ssr middleware. auth() reads the JWT session cookie
+// and attaches `auth` (the session or null) to the request. We then gate:
+//   - public paths: login, auth callback, line webhook, notify, cron, auth/*
+//   - everything else: redirect to /login if no session
+//   - /admin/*: additionally check user_profiles.role === 'admin' via Neon
+//
+// The admin check requires a DB query (Neon) per /admin request — acceptable
+// for an internal helpdesk. The query is a single indexed lookup on
+// user_profiles PK.
+
+import { auth } from '@/auth'
+import { NextResponse } from 'next/server'
+import { getProfileByUserId } from '@/db/index'
 import type { UserRole } from '@/types'
 
-// Paths that don't require a Supabase session.
-//   /api/cron/*  — authenticated by a CRON_SECRET bearer token inside each
-//                  route (see app/api/cron/*/route.ts), NOT by a session.
-//                  Previously these were redirected to /login by middleware,
-//                  which silently broke the SLA-escalation cron entirely.
-const PUBLIC_PATHS = ['/login', '/auth/callback', '/api/line/webhook', '/api/notify', '/api/cron']
+const PUBLIC_PATHS = [
+  '/login',
+  '/auth',
+  '/api/auth', // Auth.js own routes (sign-in, sign-out, session, csrf)
+  '/api/line/webhook',
+  '/api/notify',
+  '/api/cron', // authenticated by CRON_SECRET bearer, not session
+]
 
-// Admin-only paths
 const ADMIN_PATHS = ['/admin']
 
-export async function middleware(request: NextRequest) {
-  let supabaseResponse = NextResponse.next({ request })
+export default auth(async (req) => {
+  const pathname = req.nextUrl.pathname
 
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll()
-        },
-        setAll(cookiesToSet: { name: string; value: string; options?: Record<string, unknown> }[]) {
-          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
-          supabaseResponse = NextResponse.next({ request })
-          cookiesToSet.forEach(({ name, value, options }) =>
-            supabaseResponse.cookies.set(name, value, options)
-          )
-        },
-      },
+  // Allow public paths through.
+  if (PUBLIC_PATHS.some((p) => pathname.startsWith(p))) {
+    // If already logged in and hitting /login, redirect to dashboard.
+    if (req.auth && pathname === '/login') {
+      return NextResponse.redirect(new URL('/', req.url))
     }
-  )
-
-  const { data: { session } } = await supabase.auth.getSession()
-
-  const pathname = request.nextUrl.pathname
-
-  // Allow public paths
-  if (PUBLIC_PATHS.some(p => pathname.startsWith(p))) {
-    if (session && pathname === '/login') {
-      return NextResponse.redirect(new URL('/', request.url))
-    }
-    return supabaseResponse
+    return NextResponse.next()
   }
 
-  // Require auth for all other paths
-  if (!session) {
-    return NextResponse.redirect(new URL('/login', request.url))
+  // Require auth for all other paths.
+  if (!req.auth?.user?.id) {
+    const loginUrl = new URL('/login', req.url)
+    loginUrl.searchParams.set('next', pathname)
+    return NextResponse.redirect(loginUrl)
   }
 
-  // Check admin paths
-  if (ADMIN_PATHS.some(p => pathname.startsWith(p))) {
-    const { data: profile } = await supabase
-      .from('user_profiles')
-      .select('role')
-      .eq('id', session.user.id)
-      .single()
-
+  // Admin gate: load the profile and check role.
+  if (ADMIN_PATHS.some((p) => pathname.startsWith(p))) {
+    const profile = await getProfileByUserId(req.auth.user.id)
     const role = profile?.role as UserRole | undefined
     if (role !== 'admin') {
-      return NextResponse.redirect(new URL('/', request.url))
+      return NextResponse.redirect(new URL('/', req.url))
     }
   }
 
-  return supabaseResponse
-}
+  return NextResponse.next()
+})
 
 export const config = {
+  // Match everything except static assets and public files.
   matcher: [
     '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],

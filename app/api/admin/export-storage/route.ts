@@ -1,25 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServerClient } from '@supabase/ssr'
-import { cookies } from 'next/headers'
+import { auth } from '@/auth'
+import { getProfileByUserId } from '@/db/index'
 import { listS3Files, getS3PublicUrl, getS3DownloadUrl } from '@/lib/s3'
 
 export async function GET(req: NextRequest) {
-  const cookieStore = cookies()
-  const supabaseAuth = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { cookies: { get: (name: string) => cookieStore.get(name)?.value } }
-  )
-  const { data: { session } } = await supabaseAuth.auth.getSession()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
-  const { data: profile } = await supabaseAuth.from('user_profiles').select('role').eq('id', session.user.id).single()
-  if (!profile || profile.role !== 'admin') return NextResponse.json({ error: 'Admin only' }, { status: 403 })
-
-  const action = req.nextUrl.searchParams.get('action') || 'list'
-  const prefix = req.nextUrl.searchParams.get('prefix') || ''
-
   try {
+    const session = await auth()
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    const profile = await getProfileByUserId(session.user.id)
+    if (!profile || profile.role !== 'admin') {
+      return NextResponse.json({ error: 'Admin only' }, { status: 403 })
+    }
+
+    const action = req.nextUrl.searchParams.get('action') || 'list'
+    const prefix = req.nextUrl.searchParams.get('prefix') || ''
+
     if (action === 'list') {
       const files = await listS3Files(prefix || undefined)
 

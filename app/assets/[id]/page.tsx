@@ -1,30 +1,29 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { createClient } from '@/lib/supabase'
 import { RepairCase, STATUS_LABELS, PRIORITY_LABELS, STATUS_COLORS, PRIORITY_COLORS } from '@/types'
 import { cn, formatDateTime, timeAgo } from '@/lib/utils'
 import { getMainLabel, type CaseMainCategory } from '@/lib/categories'
 import Link from 'next/link'
 import { ArrowLeft, Monitor, Clock, MapPin, Building2 } from 'lucide-react'
 
-export default function AssetHistoryPage({ params }: { params: { id: string } }) {
+export default function AssetHistoryPage({ params }: { params: Promise<{ id: string }> }) {
   const [asset, setAsset] = useState<any>(null)
   const [cases, setCases] = useState<RepairCase[]>([])
   const [loading, setLoading] = useState(true)
-  const supabase = createClient()
 
-  useEffect(() => { loadData() }, [])
-
-  async function loadData() {
-    const [assetRes, casesRes] = await Promise.all([
-      supabase.from('assets').select('*, vendor:vendor_id(name)').eq('id', params.id).single(),
-      supabase.from('repair_cases').select('*').eq('asset_id', params.id).order('created_at', { ascending: false }),
-    ])
-    setAsset(assetRes.data)
-    setCases(casesRes.data as unknown as RepairCase[] || [])
-    setLoading(false)
-  }
+  useEffect(() => {
+    async function load() {
+      const { id } = await params
+      const res = await fetch(`/api/assets/${id}`)
+      if (!res.ok) { setLoading(false); return }
+      const data = await res.json()
+      setAsset(data.asset)
+      setCases((data.cases as RepairCase[]) || [])
+      setLoading(false)
+    }
+    load()
+  }, [params])
 
   if (loading) return <div className="flex items-center justify-center min-h-[50vh]"><div className="animate-spin h-8 w-8 border-4 border-blue-600 border-t-transparent rounded-full" /></div>
   if (!asset) return <div className="text-center py-20 text-gray-400">ไม่พบอุปกรณ์นี้</div>

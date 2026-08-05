@@ -1,63 +1,73 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServerClient } from '@supabase/ssr'
-import { createClient } from '@supabase/supabase-js'
-import { cookies } from 'next/headers'
+import { auth } from '@/auth'
+import { db } from '@/db/client'
+import { slaConfig } from '@/db/schema'
+import { getProfileByUserId } from '@/db/index'
+import { eq } from 'drizzle-orm'
 
 export async function GET() {
-  const cookieStore = cookies()
-  const supabaseAuth = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { cookies: { get: (name: string) => cookieStore.get(name)?.value } }
-  )
-  const { data: { session } } = await supabaseAuth.auth.getSession()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  try {
+    const session = await auth()
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
 
-  const { data: profile } = await supabaseAuth.from('user_profiles').select('role').eq('id', session.user.id).single()
-  if (!profile || profile.role !== 'admin') return NextResponse.json({ error: 'Admin only' }, { status: 403 })
+    const profile = await getProfileByUserId(session.user.id)
+    if (!profile || profile.role !== 'admin') {
+      return NextResponse.json({ error: 'Admin only' }, { status: 403 })
+    }
 
-  const supabaseAdmin = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } }
-  )
+    const rows = await db.select().from(slaConfig).where(eq(slaConfig.id, 1)).limit(1)
+    const row = rows[0]
+    if (!row) return NextResponse.json({})
 
-  const { data } = await supabaseAdmin.from('sla_config').select('*').single()
-  return NextResponse.json(data || {})
+    return NextResponse.json({
+      id: row.id,
+      response_hours: row.responseHours ? Number(row.responseHours) : 4,
+      onsite_hours: row.onsiteHours ? Number(row.onsiteHours) : 18,
+      work_start_hour: row.workStartHour,
+      work_start_min: row.workStartMin,
+      work_end_hour: row.workEndHour,
+      work_end_min: row.workEndMin,
+    })
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message || 'Internal error' }, { status: 500 })
+  }
 }
 
 export async function PUT(req: NextRequest) {
-  const cookieStore = cookies()
-  const supabaseAuth = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { cookies: { get: (name: string) => cookieStore.get(name)?.value } }
-  )
-  const { data: { session } } = await supabaseAuth.auth.getSession()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  try {
+    const session = await auth()
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
 
-  const { data: profile } = await supabaseAuth.from('user_profiles').select('role').eq('id', session.user.id).single()
-  if (!profile || profile.role !== 'admin') return NextResponse.json({ error: 'Admin only' }, { status: 403 })
+    const profile = await getProfileByUserId(session.user.id)
+    if (!profile || profile.role !== 'admin') {
+      return NextResponse.json({ error: 'Admin only' }, { status: 403 })
+    }
 
-  const body = await req.json()
-  const supabaseAdmin = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } }
-  )
+    const body = await req.json()
 
-  const { error } = await supabaseAdmin.from('sla_config').upsert({
-    id: 1,
-    response_hours: body.response_hours,
-    onsite_hours: body.onsite_hours,
-    work_start_hour: body.work_start_hour,
-    work_start_min: body.work_start_min,
-    work_end_hour: body.work_end_hour,
-    work_end_min: body.work_end_min,
-    updated_by: session.user.id,
-    updated_at: new Date().toISOString(),
-  })
+    const values = {
+      id: 1,
+      responseHours: String(body.response_hours),
+      onsiteHours: String(body.onsite_hours),
+      workStartHour: body.work_start_hour,
+      workStartMin: body.work_start_min,
+      workEndHour: body.work_end_hour,
+      workEndMin: body.work_end_min,
+      updatedBy: session.user.id,
+      updatedAt: new Date(),
+    }
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json({ ok: true })
+    const updated = await db.update(slaConfig).set(values).where(eq(slaConfig.id, 1)).returning({ id: slaConfig.id })
+    if (updated.length === 0) {
+      await db.insert(slaConfig).values(values)
+    }
+
+    return NextResponse.json({ ok: true })
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message || 'Internal error' }, { status: 500 })
+  }
 }

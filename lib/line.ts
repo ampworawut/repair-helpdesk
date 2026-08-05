@@ -1,4 +1,5 @@
 import { messagingApi, HTTPFetchError } from '@line/bot-sdk';
+import { insertLineWebhookLog, getVendorGroupByLineId as dbGetVendorGroupByLineId } from '@/db/index';
 
 function getAccessToken(): string | null {
   return process.env.LINE_CHANNEL_ACCESS_TOKEN || null;
@@ -34,14 +35,11 @@ export async function pushToGroup(
 
     // Log outgoing message for statistics
     try {
-      const { createClient } = await import('@/lib/supabase-server');
-      const supabase = createClient(true);
-      await supabase.from('line_webhook_logs').insert({
-        event_type: 'outgoing_message',
-        group_id: lineGroupId,
-        message_type: typeof textOrMessages === 'string' ? 'text' : 'flex',
-        message_text: typeof textOrMessages === 'string' ? textOrMessages.slice(0, 500) : 'Flex Message',
-        processed: true,
+      await insertLineWebhookLog({
+        eventType: 'outgoing_message',
+        groupId: lineGroupId,
+        messageType: typeof textOrMessages === 'string' ? 'text' : 'flex',
+        messageText: typeof textOrMessages === 'string' ? textOrMessages.slice(0, 500) : 'Flex Message',
       });
     } catch (logErr) {
       console.error('[LINE] Failed to log outgoing message:', logErr);
@@ -132,18 +130,12 @@ export async function downloadLineImage(
 
 /**
  * Get vendor_group by LINE group ID.
+ * Delegates to the Drizzle data-access layer.
  */
 export async function getVendorGroupByLineId(
   lineGroupId: string
 ): Promise<{ id: string; name: string } | null> {
-  const { createClient } = await import('@/lib/supabase-server');
-  const supabase = createClient();
-  const { data } = await supabase
-    .from('vendor_groups')
-    .select('id, name')
-    .eq('line_group_id', lineGroupId)
-    .single();
-  return data;
+  return dbGetVendorGroupByLineId(lineGroupId);
 }
 
 /**

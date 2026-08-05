@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServerClient } from '@supabase/ssr'
-import { createClient } from '@supabase/supabase-js'
-import { cookies } from 'next/headers'
+import { auth } from '@/auth'
+import { getProfileByUserId, bulkUpdateCases } from '@/db/index'
 
 // POST /api/cases/bulk
 // Body: { ids: string[], status: string }
@@ -16,20 +15,12 @@ const MAX_IDS = 200
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export async function POST(req: NextRequest) {
-  const cookieStore = cookies()
-  const supabaseAuth = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { cookies: { get: (name: string) => cookieStore.get(name)?.value } }
-  )
-  const { data: { session } } = await supabaseAuth.auth.getSession()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const session = await auth()
+  if (!session?.user?.id) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
 
-  const { data: profile } = await supabaseAuth
-    .from('user_profiles')
-    .select('role')
-    .eq('id', session.user.id)
-    .single()
+  const profile = await getProfileByUserId(session.user.id)
   if (!profile || !['admin', 'supervisor'].includes(profile.role)) {
     return NextResponse.json({ error: 'Admin or supervisor only' }, { status: 403 })
   }
@@ -62,19 +53,11 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  const supabaseAdmin = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } }
-  )
-
-  const { data, error } = await supabaseAdmin.rpc('bulk_update_cases', {
-    p_ids: ids,
-    p_status: status,
-  })
-
-  if (error) {
-    console.error('[cases/bulk] RPC error:', error.message)
+  let row
+  try {
+    row = await bulkUpdateCases(ids, status)
+  } catch (error: any) {
+    console.error('[cases/bulk] RPC error:', error?.message || error)
     const code = (error as { code?: string }).code
     if (code === 'insufficient_privilege') {
       return NextResponse.json({ error: error.message }, { status: 403 })
@@ -82,7 +65,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Bulk update failed' }, { status: 500 })
   }
 
-  const row = Array.isArray(data) ? data[0] : data
   const skippedIds: string[] = row?.skipped_ids ?? []
   const skippedReasons: string[] = row?.skipped_reasons ?? []
   const skipped = skippedIds.map((id, i) => ({

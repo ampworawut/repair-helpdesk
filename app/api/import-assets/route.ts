@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServerClient } from '@supabase/ssr'
-import { cookies } from 'next/headers'
+import { auth } from '@/auth'
+import { getProfileByUserId } from '@/db/index'
+import { db } from '@/db/client'
+import { vendors, assets } from '@/db/schema'
 
 const STATUS_MAP: Record<string, string> = {
   'ว่าง': 'available',
@@ -24,16 +26,12 @@ function buddhistToAD(dateStr: string | null | undefined): string | null {
 }
 
 export async function POST(request: NextRequest) {
-  const cookieStore = cookies()
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { cookies: { get: (name: string) => cookieStore.get(name)?.value } }
-  )
-  const { data: { session } } = await supabase.auth.getSession()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const session = await auth()
+  if (!session?.user?.id) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
 
-  const { data: profile } = await supabase.from('user_profiles').select('role').eq('id', session.user.id).single()
+  const profile = await getProfileByUserId(session.user.id)
   if (!profile || profile.role !== 'admin') {
     return NextResponse.json({ error: 'Admin only' }, { status: 403 })
   }
@@ -47,14 +45,12 @@ export async function POST(request: NextRequest) {
     }
 
     // Pre-fetch vendors
-    const { data: allVendors } = await supabase.from('vendors').select('id, name')
+    const allVendors = await db.select({ id: vendors.id, name: vendors.name }).from(vendors)
     const vendorMap = new Map<string, string>()
-    if (allVendors) {
-      for (const v of allVendors) vendorMap.set(v.name.trim(), v.id)
-    }
+    for (const v of allVendors) vendorMap.set(v.name.trim(), v.id)
 
     // Convert rows to upsert-ready objects
-    const assets: Record<string, any>[] = []
+    const assetRows: (typeof assets.$inferInsert)[] = []
 
     for (const row of rows) {
       const compName = row[2] ? String(row[2]).trim() : null
@@ -67,8 +63,10 @@ export async function POST(request: NextRequest) {
         if (existingId) {
           vendorId = existingId
         } else {
-          const { data: newVendor } = await supabase
-            .from('vendors').insert({ name: vendorName }).select('id').single()
+          const [newVendor] = await db
+            .insert(vendors)
+            .values({ name: vendorName })
+            .returning({ id: vendors.id })
           if (newVendor) {
             vendorId = newVendor.id
             vendorMap.set(vendorName, newVendor.id)
@@ -79,45 +77,60 @@ export async function POST(request: NextRequest) {
       const statusThai = row[9] ? String(row[9]).trim() : null
       const status = statusThai ? (STATUS_MAP[statusThai] || 'available') : 'available'
 
-      assets.push({
-        asset_code: compName,
-        serial_number: row[0] ? String(row[0]).trim() : null,
-        assigned_to: row[1] ? String(row[1]).trim() : null,
+      assetRows.push({
+        assetCode: compName,
+        serialNumber: row[0] ? String(row[0]).trim() : null,
+        assignedTo: row[1] ? String(row[1]).trim() : null,
         model: row[5] ? String(row[5]).trim() : null,
-        mac_lan: row[3] ? String(row[3]).trim() : null,
-        mac_wlan: row[4] ? String(row[4]).trim() : null,
-        monthly_rent: row[6] != null ? parseFloat(String(row[6])) : null,
-        vendor_id: vendorId,
+        macLan: row[3] ? String(row[3]).trim() : null,
+        macWlan: row[4] ? String(row[4]).trim() : null,
+        monthlyRent: row[6] != null ? String(row[6]) : null,
+        vendorId,
         location: row[8] ? String(row[8]).trim() : null,
         status,
         description: row[10] ? String(row[10]).trim() : null,
-        contract_start: buddhistToAD(row[11] ? String(row[11]) : null),
-        contract_end: buddhistToAD(row[12] ? String(row[12]) : null),
+        contractStart: buddhistToAD(row[11] ? String(row[11]) : null),
+        contractEnd: buddhistToAD(row[12] ? String(row[12]) : null),
       })
     }
 
     // Dedup — keep last occurrence of each asset_code (Postgres can't upsert same key twice)
-    const deduped = new Map<string, Record<string, any>>()
-    for (const a of assets) {
-      deduped.set(a.asset_code, a)
+    const deduped = new Map<string, typeof assets.$inferInsert>()
+    for (const a of assetRows) {
+      deduped.set(a.assetCode, a)
     }
     const unique = Array.from(deduped.values())
-    const dupesRemoved = assets.length - unique.length
+    const dupesRemoved = assetRows.length - unique.length
 
-    // Bulk upsert — onConflict uses asset_code as key
-    const { error: upsertErr } = await supabase
-      .from('assets')
-      .upsert(unique, { onConflict: 'asset_code', ignoreDuplicates: false })
-
-    if (upsertErr) {
-      return NextResponse.json({ error: upsertErr.message }, { status: 500 })
-    }
+    // Bulk upsert — onConflict uses asset_code as key. Update all writable
+    // columns on conflict (matches the old ignoreDuplicates:false behavior).
+    await db
+      .insert(assets)
+      .values(unique)
+      .onConflictDoUpdate({
+        target: assets.assetCode,
+        set: {
+          serialNumber: assets.serialNumber,
+          assignedTo: assets.assignedTo,
+          model: assets.model,
+          macLan: assets.macLan,
+          macWlan: assets.macWlan,
+          monthlyRent: assets.monthlyRent,
+          vendorId: assets.vendorId,
+          location: assets.location,
+          status: assets.status,
+          description: assets.description,
+          contractStart: assets.contractStart,
+          contractEnd: assets.contractEnd,
+          updatedAt: new Date(),
+        },
+      })
 
     // count from upsert doesn't distinguish insert vs update. For large imports,
     // return count and note it's upserted. The client already knows the total.
     return NextResponse.json({
       success: true,
-      upserted: assets.length,
+      upserted: assetRows.length,
       total: rows.length,
     })
   } catch (err: any) {

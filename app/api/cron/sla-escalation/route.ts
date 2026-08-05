@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase-server'
+import { autoEscalateCases } from '@/db/index'
 
 // Authenticated SLA escalation cron.
 // Callers must send: Authorization: Bearer ${CRON_SECRET}
@@ -20,15 +20,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const supabase = createClient(true)
-
   // Run auto-escalation. This SECURITY DEFINER function bumps escalation_level
   // for breached cases, inserts activity + notifications. It is the single
   // source of truth for escalation.
-  const { error } = await supabase.rpc('auto_escalate_cases')
-  if (error) {
-    console.error('[CRON] Escalation error:', error.message)
-    return NextResponse.json({ error: error.message }, { status: 500 })
+  try {
+    await autoEscalateCases()
+  } catch (err: any) {
+    console.error('[CRON] Escalation error:', err?.message || err)
+    return NextResponse.json({ error: err?.message || 'Escalation failed' }, { status: 500 })
   }
 
   // NOTE: a previous version of this route also ran

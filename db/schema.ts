@@ -135,7 +135,10 @@ export const ticketTemplates = pgTable('ticket_templates', {
 // ── repair_cases ─────────────────────────────────────────────────────────
 export const repairCases = pgTable('repair_cases', {
   id: uuid('id').primaryKey().defaultRandom(),
-  caseNo: text('case_no').notNull().unique(),
+  // NOTE: the DB column is NOT NULL (the BEFORE INSERT trigger generate_case_no()
+  // fills it), but Drizzle's type system doesn't know about triggers. Typed as
+  // nullable here so inserts that omit caseNo compile; the DB enforces NOT NULL.
+  caseNo: text('case_no').unique(),
   assetId: uuid('asset_id'),
   title: text('title').notNull(),
   description: text('description'),

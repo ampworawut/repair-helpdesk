@@ -135,7 +135,7 @@ function toAsset(r: typeof assets.$inferSelect): Asset {
 function toRepairCase(r: typeof repairCases.$inferSelect): RepairCase {
   return {
     id: r.id,
-    case_no: r.caseNo,
+    case_no: r.caseNo ?? '',
     asset_id: r.assetId,
     title: r.title,
     description: r.description,
@@ -369,7 +369,7 @@ export async function findOpenCaseForAsset(assetId: string): Promise<RepairCase 
  * inside the query (3-hop join repair_cases -> assets -> vendors), matching
  * the bug fix from the original migration.
  */
-export async function getRecentOpenCaseForVendorGroup(vendorGroupId: string): Promise<{ id: string; case_no: string; asset_id: string | null } | null> {
+export async function getRecentOpenCaseForVendorGroup(vendorGroupId: string): Promise<{ id: string; case_no: string | null; asset_id: string | null } | null> {
   const rows = await db.select({
     id: repairCases.id, case_no: repairCases.caseNo, asset_id: repairCases.assetId,
   })

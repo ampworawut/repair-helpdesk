@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { createClient } from '@/lib/supabase'
+import { useSession, signOut } from 'next-auth/react'
 import { UserProfile, UserRole, ROLE_LABELS } from '@/types'
 import { NAV_ITEMS } from '@/lib/permissions'
 import { cn } from '@/lib/cva'
@@ -29,17 +29,23 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const pathname = usePathname()
   const router = useRouter()
-  const supabase = createClient()
+  const { data: session, status } = useSession()
   const isAuthPage = pathname === '/login' || pathname.startsWith('/auth/callback')
 
   useEffect(() => {
     if (isAuthPage) return
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (!session) return router.push('/login')
-      supabase.from('user_profiles').select('*').eq('id', session.user.id).single()
-        .then(({ data }) => { if (data) setProfile(data as UserProfile) })
-    })
-  }, [isAuthPage])
+    if (status === 'loading') return
+    if (status === 'unauthenticated' || !session?.user?.id) {
+      router.push('/login')
+      return
+    }
+    // Load the profile (role, vendor_id, ...) from the server. The session JWT
+    // only carries id + email, so we must fetch the profile row separately.
+    fetch('/api/profile')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => { if (data) setProfile(data as UserProfile) })
+      .catch(() => { /* keep loading spinner */ })
+  }, [isAuthPage, status, session, router])
 
   if (isAuthPage) return <>{children}</>
   if (!profile) {
@@ -65,28 +71,24 @@ function AppShell({ children }: { children: React.ReactNode }) {
   const [notifCount, setNotifCount] = useState(0)
   const pathname = usePathname()
   const router = useRouter()
-  const supabase = createClient()
   const role = profile.role as UserRole | null
   const visibleNav = NAV_ITEMS.filter(item => role && item.roles.includes(role))
 
-  // Realtime notification count
+  // Notification badge: initial load + polling every 30s (replaces the Supabase
+  // realtime subscription on the notifications table).
   useEffect(() => {
-    const channel = supabase
-      .channel('notifications')
-      .on('postgres_changes', {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'notifications',
-        filter: `user_id=eq.${profile.id}`,
-      }, () => setNotifCount(c => c + 1))
-      .subscribe()
-    return () => { supabase.removeChannel(channel) }
-  }, [profile.id])
-
-  useEffect(() => {
-    supabase.from('notifications').select('id', { count: 'exact', head: true })
-      .eq('user_id', profile.id).eq('is_read', false)
-      .then(({ count }) => setNotifCount(count || 0))
+    let active = true
+    async function refresh() {
+      try {
+        const res = await fetch('/api/notifications/count')
+        if (!res.ok) return
+        const data = await res.json()
+        if (active && typeof data.count === 'number') setNotifCount(data.count)
+      } catch { /* ignore */ }
+    }
+    refresh()
+    const timer = setInterval(refresh, 30000)
+    return () => { active = false; clearInterval(timer) }
   }, [profile.id])
 
   function toggleExpand(key: string) {
@@ -98,7 +100,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   async function handleSignOut() {
-    await supabase.auth.signOut()
+    await signOut({ redirect: false })
     router.push('/login')
   }
 
