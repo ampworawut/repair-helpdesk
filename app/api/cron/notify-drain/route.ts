@@ -13,9 +13,16 @@ import { type LineNotifyEvent, PRIORITY_LABELS, type CasePriority, LINE_NOTIFY_E
 // eventually flip to 'dead' after max_attempts.
 //
 // Auth: callers must send  Authorization: Bearer ${CRON_SECRET}  (same
-// scheme as /api/cron/sla-escalation). Fail-closed if CRON_SECRET unset.
+// scheme as /api/cron/sla-escalation). Vercel Cron injects this header
+// automatically when CRON_SECRET is set. Fail-closed if CRON_SECRET unset.
 //
-// Schedule: every minute (Vercel Cron or external scheduler).
+// Schedule: see vercel.json. On the Hobby plan this is ONCE DAILY (~03:17 UTC),
+// which means notifications can sit in the outbox for up to ~24h before being
+// delivered. This is acceptable for batch-style reporting but NOT ideal for
+// time-sensitive events (case_assigned, sla_breached). For near-real-time
+// delivery, either upgrade to Pro (per-minute cron) or drive this endpoint
+// from an external scheduler (GitHub Actions, UptimeRobot, a small worker)
+// that hits it every minute with the bearer token.
 
 const BATCH_SIZE = 50
 const MAX_ATTEMPTS = 5

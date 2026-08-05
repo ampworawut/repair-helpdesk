@@ -37,3 +37,4 @@ next-env.d.ts
 
 # brainstorming/visual-companion mockups
 .superpowers/
+.env*

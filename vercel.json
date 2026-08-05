@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    {
+      "path": "/api/cron/notify-drain",
+      "schedule": "17 3 * * *"
+    },
+    {
+      "path": "/api/cron/sla-escalation",
+      "schedule": "17 3 * * *"
+    }
+  ]
+}
